@@ -1,0 +1,55 @@
+:root {
+  color-scheme: dark;
+  --canvas: #000;
+  --surface: #0a0a0b;
+  --raised: #111113;
+  --hover: #19191b;
+  --line: rgb(255 255 255 / 8%);
+  --control-line: #68686c;
+  --text: #f1f1f2;
+  --secondary: #b6b6bb;
+  --muted: #94949b;
+  --accent: #abd5bc;
+  --on-accent: #0a1710;
+  --focus: var(--accent);
+  --danger: #e89c9c;
+  --warning: #daba86;
+  --overlay: rgb(0 0 0 / 72%);
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-overlay: 20;
+  --z-dialog: 30;
+  --z-popover: 40;
+  --z-toast: 50;
+  --font-ui: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-data: tabular-nums;
+  --type-caption: 0.75rem;
+  --type-body: 0.875rem;
+  --type-control: 0.875rem;
+  --type-subhead: 1rem;
+  --type-heading: 1.5rem;
+  --leading-caption: 1rem;
+  --leading-body: 1.25rem;
+  --leading-heading: 2rem;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-control: 4px;
+  --radius-panel: 8px;
+  --hairline: 1px;
+  --focus-width: 2px;
+  --icon-stroke: 1.5;
+  --icon-size: 16px;
+  --row-height: 36px;
+  --motion: 160ms;
+  --ease: ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion: 0ms; }
+}

@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { ApiError, Instant } from "./types";
+import { defaultPreferences } from "../shared/preferences";
+import { AddApplication, CalendarEvent, Money, MoveStage, Preferences, SourceConfig, Stage, WebUrl } from "./types";
+
+const id = "1a000000-0000-4000-8000-000000000001";
+describe("tracker contracts", () => {
+  it("requires three fractional digits on wire timestamps", () => {
+    expect(Instant.safeParse("2027-03-01T11:00:00.000Z").success).toBe(true);
+    for (const fraction of ["", ".00", ".0000"]) {
+      expect(Instant.safeParse(`2027-03-01T11:00:00${fraction}Z`).success).toBe(false);
+    }
+  });
+  it("requires a retry interval only on rate-limit errors", () => {
+    const error = { code: "rate_limited", message: "Try again in one minute." };
+    expect(ApiError.safeParse({ error }).success).toBe(false);
+    expect(ApiError.safeParse({ error: { ...error, retryAfterSeconds: 60 } }).success).toBe(true);
+    expect(ApiError.safeParse({ error: { code: "payload_too_large", message: "Import exceeds the limit." } }).success).toBe(true);
+  });
+  it("creates valid defaults for the supplied time zone", () => {
+    expect(defaultPreferences("Asia/Kolkata")).toEqual({ timezone: "Asia/Kolkata", email: null,
+      frequency: "daily", quietHours: null, ghostAfterDays: 30, followUpDays: 14 });
+    expect(() => defaultPreferences("Invalid/Zone")).toThrow();
+  });
+  it("starts a saved application and permits each pipeline destination", () => {
+    expect(AddApplication.parse({ profileId: id, listing: id }).stage).toBe("Saved");
+    for (const stage of Stage.options) {
+      expect(MoveStage.parse({ stage, expectedVersion: 0 }).stage).toBe(stage);
+    }
+    expect(MoveStage.safeParse({ stage: "Offer" }).success).toBe(false);
+  });
+  it("accepts overnight quiet hours and rejects ambiguous preferences", () => {
+    const p = { email: null, frequency: "daily", timezone: "Asia/Kolkata",
+      quietHours: { start: "22:00", end: "07:00" }, ghostAfterDays: null, followUpDays: 14 };
+    expect(Preferences.safeParse(p).success).toBe(true);
+    expect(Preferences.safeParse({ ...p, timezone: "Local" }).success).toBe(false);
+    expect(Preferences.safeParse({ ...p, quietHours: { start: "22:00", end: "22:00" } }).success).toBe(false);
+  });
+  it("requires comparable units for monetary values", () => {
+    expect(Money.safeParse({ amount: 0, currency: "INR", period: "month" }).success).toBe(true);
+    expect(Money.safeParse({ amount: 1, currency: "USD" }).success).toBe(false);
+  });
+  it("accepts board names and public web links", () => {
+    expect(SourceConfig.safeParse({ provider: "lever", slug: "acme", region: "eu" }).success).toBe(true);
+    expect(SourceConfig.safeParse({ provider: "ashby", slug: "../acme" }).success).toBe(false);
+    expect(WebUrl.safeParse("javascript:alert(1)").success).toBe(false);
+  });
+  it("validates event ordering on records as well as input", () => {
+    const event = { id, applicationId: id, title: "Systems interview", kind: "interview",
+      startsAt: "2027-03-01T11:00:00.000Z", endsAt: null };
+    expect(CalendarEvent.safeParse(event).success).toBe(true);
+    expect(CalendarEvent.safeParse({ ...event, endsAt: event.startsAt }).success).toBe(false);
+  });
+});

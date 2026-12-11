@@ -1,0 +1,141 @@
+import { z } from "zod";
+
+export const Stage = z.enum(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer", "Accepted", "Rejected", "Ghosted", "Withdrawn"]);
+export const Opportunity = z.enum(["internship", "full-time", "part-time", "co-op", "research", "freelance"]);
+export const Experience = z.enum(["student", "entry", "mid", "senior", "lead"]);
+export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow"]);
+export const Id = z.uuid();
+export const Instant = z.iso.datetime({ precision: 3 });
+const label = z.string().trim().min(1).max(240);
+const labels = z.array(label).max(100);
+export const WebUrl = z.url({ protocol: /^https?$/, hostname: z.regexes.domain }).max(4096);
+export const Money = z.strictObject({
+  amount: z.number().nonnegative(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  period: z.enum(["hour", "month", "year", "total"]),
+});
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const zone = z.string().max(100).refine(value => {
+  try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; }
+  catch { return false; }
+}, "Choose a valid time zone.");
+export const Preferences = z.strictObject({
+  email: z.email().nullable(),
+  frequency: z.enum(["instant", "daily", "weekly"]),
+  timezone: zone,
+  quietHours: z.strictObject({ start: clock, end: clock }).refine(q => q.start !== q.end).nullable(),
+  ghostAfterDays: z.int().min(1).max(365).nullable(),
+  followUpDays: z.int().min(1).max(365),
+});
+export const ProfileInput = z.strictObject({
+  name: label, opportunities: z.array(Opportunity).min(1).max(6).refine(v => new Set(v).size === v.length),
+  roles: labels, keywords: labels, locations: labels, remoteOnly: z.boolean(),
+  experience: z.array(Experience).max(5), companies: labels, minimumPay: Money.nullable(),
+  preferences: Preferences,
+});
+export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
+export const Workspace = z.strictObject({ activeProfileId: Id.nullable() });
+const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/);
+export const SourceConfig = z.discriminatedUnion("provider", [
+  z.strictObject({ provider: z.literal("greenhouse"), slug }),
+  z.strictObject({ provider: z.literal("ashby"), slug }),
+  z.strictObject({ provider: z.literal("lever"), slug, region: z.enum(["global", "eu"]) }),
+  z.strictObject({ provider: z.literal("remotive") }),
+  z.strictObject({ provider: z.literal("arbeitnow") }),
+  z.strictObject({ provider: z.literal("adzuna"), country: z.string().regex(/^[a-z]{2}$/), query: label }),
+]);
+export const ListingInput = z.strictObject({
+  title: label, company: label, location: label.nullable(), remote: z.boolean().nullable(),
+  opportunity: Opportunity.nullable(), experience: Experience.nullable(),
+  description: z.string().max(100000), url: WebUrl.nullable(), pay: Money.nullable(),
+  postedAt: Instant.nullable(),
+});
+export const Candidate = ListingInput.extend({ externalId: label, url: WebUrl });
+export const Listing = ListingInput.extend({
+  id: Id, firstSeenAt: Instant, lastSeenAt: Instant, closedAt: Instant.nullable(),
+});
+export const Match = z.strictObject({ score: z.int().min(0).max(100), reasons: labels });
+const count = z.int().nonnegative();
+export const SourcePatch = z.strictObject({ enabled: z.boolean() });
+const SourceRecord = SourcePatch.extend({ id: Id, config: SourceConfig });
+export const SourceStatus = SourceRecord.extend({
+  nextPollAt: Instant, lastAttemptAt: Instant.nullable(), lastSuccessAt: Instant.nullable(),
+  consecutiveFailures: count, backoffUntil: Instant.nullable(), lastError: z.string().nullable(),
+});
+const Origin = z.strictObject({ sourceId: Id, externalId: label, listingId: Id, url: WebUrl });
+export const ListingView = z.strictObject({
+  listing: Listing, match: Match.extend({ matchedAt: Instant, sortAt: Instant }),
+  origins: z.array(Origin.extend({ provider: Provider })),
+});
+export class SourceError extends Error {
+  readonly name = "SourceError";
+  constructor(message: string, readonly retryAfterMs?: number) {
+    super(message);
+  }
+}
+export interface AdapterContext {
+  fetch: typeof fetch;
+  signal: AbortSignal;
+  credentials?: Readonly<{ appId: string; appKey: string }>;
+}
+export interface SourceAdapter {
+  provider: z.infer<typeof Provider>;
+  fetch(config: z.infer<typeof SourceConfig>, context: AdapterContext): AsyncIterable<z.infer<typeof Candidate>>;
+}
+export const Contact = z.strictObject({ name: label, email: z.email().nullable(), referral: z.boolean() });
+export const Details = z.strictObject({
+  notes: z.string().max(100000), contacts: z.array(Contact).max(100), resumeVersion: label.nullable(),
+  pay: Money.nullable(), links: z.array(WebUrl).max(50),
+});
+export const AddApplication = z.strictObject({
+  profileId: Id, listing: z.union([Id, ListingInput]), stage: Stage.default("Saved"),
+});
+export const MoveStage = z.strictObject({ stage: Stage, expectedVersion: z.int().nonnegative() });
+export const EditApplication = z.strictObject({ details: Details, expectedVersion: z.int().nonnegative() });
+export const Application = z.strictObject({
+  id: Id, profileId: Id, listingId: Id, stage: Stage, version: z.int().nonnegative(),
+  createdAt: Instant, movedAt: Instant, details: Details,
+});
+export const Transition = z.strictObject({
+  id: Id, applicationId: Id, from: Stage.nullable(), to: Stage,
+  actor: z.enum(["user", "scheduler", "import"]), at: Instant,
+}).refine(t => t.from !== t.to, "A transition must change the stage.");
+export const EventInput = z.strictObject({
+  kind: z.enum(["deadline", "interview", "assessment"]), title: label, startsAt: Instant,
+  endsAt: Instant.nullable(),
+}).refine(e => !e.endsAt || Date.parse(e.endsAt) > Date.parse(e.startsAt), "End must follow start.");
+export const CalendarEvent = EventInput.safeExtend({ id: Id, applicationId: Id });
+export const ApplicationDetail = z.strictObject({
+  application: Application, listing: Listing, events: z.array(CalendarEvent), history: z.array(Transition),
+});
+export const Dashboard = z.strictObject({
+  funnel: z.array(z.strictObject({ stage: Stage, count })).max(Stage.options.length),
+  response: z.strictObject({ responded: count, submitted: count }).refine(r => r.responded <= r.submitted),
+  weeks: z.array(z.strictObject({ weekStart: z.iso.date(), applications: count })).length(12),
+});
+export const ImportPreview = z.strictObject({
+  format: z.enum(["csv", "json"]), toInsert: count, unchanged: count, issueCount: count,
+  issues: z.array(z.strictObject({
+    collection: label, row: z.int().positive().nullable(), message: z.string(),
+  })).max(100),
+});
+export const TestEmailResult = z.strictObject({
+  status: z.literal("accepted"), transport: z.enum(["smtp", "resend"]),
+  recipient: z.email(), messageId: z.string().min(1), acceptedAt: Instant,
+});
+export const Backup = z.strictObject({
+  formatVersion: z.literal(1), profiles: z.array(Profile).max(100), activeProfileId: Id.nullable(),
+  listings: z.array(Listing).max(100000), applications: z.array(Application).max(25000),
+  transitions: z.array(Transition).max(250000), events: z.array(CalendarEvent).max(100000),
+  sources: z.array(SourceRecord).max(1000), origins: z.array(Origin).max(250000),
+});
+const ErrorBody = z.strictObject({
+  message: z.string(), fields: z.record(z.string(), z.string()).optional(),
+});
+export const ApiError = z.strictObject({ error: z.discriminatedUnion("code", [
+  ErrorBody.extend({ code: z.enum(["invalid_input", "unauthorized", "forbidden", "not_found", "conflict", "unavailable", "payload_too_large"]) }),
+  ErrorBody.extend({ code: z.literal("rate_limited"), retryAfterSeconds: count }),
+]) });
+export type ProfileData = z.infer<typeof Profile>;
+export type ListingData = z.infer<typeof Listing>;
+export type ApplicationData = z.infer<typeof Application>;
