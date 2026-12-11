@@ -1,0 +1,89 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import type { z } from "zod";
+import { Candidate, SourceError, type SourceConfig } from "../../contracts/types";
+import { getDb, orm } from "../../db/client";
+import { listings, matches, origins, sources } from "../../db/schema";
+import { enqueueListingMatch } from "../../notifications";
+import { listProfiles } from "../data/profiles";
+import { canonicalKey, getAdapter, scoreListing } from "../../sources";
+import { failure, rateLimited } from "./http";
+
+type Config = z.infer<typeof SourceConfig>;
+const minute = 60000;
+const interval = (config: Config) => (["lever", "ashby", "greenhouse"].includes(config.provider) ? 60 : 360) * minute;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string) {
+  const db = orm();
+  const { externalId, ...content } = candidate;
+  const key = canonicalKey(content);
+  const origin = db.select().from(origins).where(and(eq(origins.sourceId, sourceId), eq(origins.externalId, externalId))).get();
+  const existing = origin
+    ? db.select().from(listings).where(eq(listings.id, origin.listingId)).get()
+    : db.select().from(listings).where(eq(listings.canonicalKey, key)).get();
+  const id = existing?.id ?? randomUUID();
+  const firstSeenAt = existing?.firstSeenAt ?? seenAt;
+  if (existing) {
+    db.update(listings).set({ ...content, lastSeenAt: seenAt, closedAt: null }).where(eq(listings.id, id)).run();
+  } else {
+    db.insert(listings).values({ ...content, id, canonicalKey: key, firstSeenAt, lastSeenAt: seenAt }).run();
+  }
+  db.insert(origins).values({ sourceId, externalId, listingId: id, url: candidate.url })
+    .onConflictDoUpdate({ target: [origins.sourceId, origins.externalId], set: { url: candidate.url } }).run();
+  for (const profile of listProfiles()) {
+    const match = scoreListing(profile, content);
+    const sortAt = content.postedAt ?? firstSeenAt;
+    db.insert(matches).values({ ...match, profileId: profile.id, listingId: id, matchedAt: seenAt, sortAt })
+      .onConflictDoUpdate({ target: [matches.profileId, matches.listingId], set: { ...match, sortAt } }).run();
+    if (!existing && match.score >= 70) enqueueListingMatch(getDb(), profile.id, id, seenAt);
+  }
+}
+
+export async function syncSource(id: string, fetcher: typeof fetch = fetch): Promise<Response> {
+  const db = getDb();
+  const started = Date.now();
+  const claim = db.transaction(() => {
+    const source = orm().select().from(sources).where(eq(sources.id, id)).get();
+    if (!source) return failure("not_found", "Source was removed.");
+    if (!source.enabled) return failure("conflict", "Enable this source before syncing.");
+    const due = Math.max(Date.parse(source.nextPollAt), source.backoffUntil ? Date.parse(source.backoffUntil) : 0);
+    if (started < due) return rateLimited("This source is cooling down.", due - started);
+    orm().update(sources).set({ lastAttemptAt: iso(started), nextPollAt: iso(started + interval(source.config)) })
+      .where(eq(sources.id, id)).run();
+    return source;
+  }).immediate();
+  if (claim instanceof Response) return claim;
+
+  const { config } = claim;
+  const { ADZUNA_APP_ID: appId, ADZUNA_APP_KEY: appKey } = process.env;
+  const credentials = config.provider === "adzuna" && appId && appKey ? { appId, appKey } : undefined;
+  let processed = 0;
+  try {
+    for await (const candidate of getAdapter(config.provider).fetch(config, {
+      fetch: fetcher, signal: AbortSignal.timeout(4 * minute), credentials,
+    })) {
+      db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started))).immediate();
+      processed++;
+    }
+    orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null })
+      .where(eq(sources.id, id)).run();
+    return Response.json({ data: { processed } });
+  } catch (error) {
+    const failures = claim.consecutiveFailures + 1;
+    const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
+    const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
+    const resume = iso(Math.min(Date.now() + delay, Date.UTC(9999, 11, 31)));
+    const message = credentials || config.provider !== "adzuna" ? "Source sync failed. Check the board or try again after cooldown." : "Configure Adzuna credentials to sync this source.";
+    orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message })
+      .where(eq(sources.id, id)).run();
+    return failure("unavailable", message);
+  }
+}
+
+export async function syncDueSources() {
+  const due = getDb().prepare(`SELECT id FROM sources WHERE enabled = 1 AND next_poll_at <= ?
+    AND (backoff_until IS NULL OR backoff_until <= ?) ORDER BY next_poll_at LIMIT 8`);
+  const now = iso(Date.now());
+  for (const source of due.all(now, now) as { id: string }[]) await syncSource(source.id);
+}

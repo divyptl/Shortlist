@@ -1,0 +1,234 @@
+import type Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
+import type { ProfileData } from "../contracts/types";
+import { type Notice, sendMail } from "./mail";
+import { beforeSlot, DAY, digestDate, eventWindow, local, nextPermitted, type Prefs } from "./time";
+export { renderCalendar } from "./calendar";
+
+type DB = Database.Database;
+type ProfileRow = { id: string; settings: string; created_at: string };
+type Payload = { subject: string; occurrence: string; window?: string; listings?: string[]; summary?: boolean };
+type Row = { id: string; profile_id: string; dedupe_key: string; kind: string; payload: string; attempts: number };
+type Event = { id: string; kind: string; starts_at: string; title: string; company: string; url: string | null };
+type App = { id: string; moved_at: string; version: number; stage: string; title: string; company: string; url: string | null };
+const active = "('Applied','Online Assessment','Interviewing')";
+const open = "('Saved','Applied','Online Assessment','Interviewing','Offer')";
+const eventSelect = `SELECT e.id,e.kind,e.starts_at,l.title,l.company,l.url FROM events e JOIN applications a
+  ON a.id=e.application_id JOIN listings l ON l.id=a.listing_id WHERE a.stage IN ${open} AND a.profile_id=?`;
+const appSelect = `SELECT a.id,a.moved_at,a.version,a.stage,l.title,l.company,l.url FROM applications a
+  JOIN listings l ON l.id=a.listing_id WHERE a.stage IN ${active} AND a.profile_id=?`;
+const pending = "sent_at IS NULL AND (claimed_until IS NULL OR claimed_until<=?)";
+
+function prefs(row: ProfileRow): Prefs { return (JSON.parse(row.settings) as ProfileData).preferences; }
+function profile(db: DB, id: string) {
+  return db.prepare("SELECT * FROM profiles WHERE id=?").get(id) as ProfileRow | undefined;
+}
+function queue(db: DB, pid: string, kind: string, payload: Payload, due: string) {
+  const key = JSON.stringify([pid, kind, payload.subject, payload.occurrence]);
+  return db.prepare(`INSERT INTO deliveries(id,profile_id,dedupe_key,kind,payload,due_at)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`).run(randomUUID(), pid, key, kind, JSON.stringify(payload), due);
+}
+
+export function enqueueListingMatch(db: DB, profileId: string, listingId: string, matchedAt: string) {
+  const row = profile(db, profileId);
+  if (row && prefs(row).email) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
+}
+
+function ghost(db: DB, pid: string, app: App, cutoff: string, now: string) {
+  const updated = db.prepare(`UPDATE applications SET stage='Ghosted',version=version+1,moved_at=? WHERE
+    id=? AND profile_id=? AND version=? AND stage=? AND stage IN ${active} AND moved_at<=?
+    AND NOT EXISTS (SELECT 1 FROM events WHERE application_id=? AND kind IN ('interview','assessment') AND starts_at>=?)`)
+    .run(now, app.id, pid, app.version, app.stage, cutoff, app.id, now);
+  if (updated.changes) db.prepare('INSERT INTO transitions(id,application_id,"from","to",actor,at) VALUES(?,?,?,?,?,?)')
+    .run(randomUUID(), app.id, app.stage, "Ghosted", "scheduler", now);
+  return !!updated.changes;
+}
+
+function plan(db: DB, row: ProfileRow, now: string) {
+  const p = prefs(row), ms = Date.parse(now);
+  const followCutoff = new Date(ms - p.followUpDays * DAY).toISOString();
+  const ghostCutoff = p.ghostAfterDays === null ? null : new Date(ms - p.ghostAfterDays * DAY).toISOString();
+  for (const app of db.prepare(appSelect + " AND a.moved_at<=?").all(row.id,
+    ghostCutoff && ghostCutoff > followCutoff ? ghostCutoff : followCutoff) as App[]) {
+    if (ghostCutoff && app.moved_at <= ghostCutoff && ghost(db, row.id, app, ghostCutoff, now)) continue;
+    if (p.email && app.moved_at <= followCutoff) queue(db, row.id, "follow", { subject: app.id, occurrence: app.moved_at }, now);
+  }
+  if (!p.email) {
+    db.prepare("UPDATE deliveries SET sent_at=?,last_error='Disabled' WHERE profile_id=? AND sent_at IS NULL").run(now, row.id);
+    return;
+  }
+  const horizon = new Date(ms + 9 * DAY).toISOString();
+  for (const e of db.prepare(eventSelect + " AND e.starts_at>? AND e.starts_at<?").all(row.id, now, horizon) as Event[]) {
+    const window = eventWindow(e.kind, e.starts_at, now, p.timezone);
+    if (window) queue(db, row.id, "event", { subject: e.id, occurrence: e.starts_at + "/" + window, window }, now);
+  }
+  const weeklySlot = digestDate(now, p.timezone, true);
+  const discoverySlot = digestDate(now, p.timezone, p.frequency === "weekly");
+  const summaryDue = beforeSlot(row.created_at, weeklySlot, p.timezone);
+  const combined = p.frequency === "weekly" || (p.frequency === "daily" && weeklySlot === discoverySlot);
+  if (p.frequency !== "instant") {
+    const listings = (db.prepare("SELECT id,payload FROM deliveries WHERE profile_id=? AND kind='listing' AND sent_at IS NULL")
+      .all(row.id) as Row[]).filter(r => beforeSlot((JSON.parse(r.payload) as Payload).occurrence, discoverySlot, p.timezone));
+    const summary = summaryDue && combined && !hasSummary(db, row.id, weeklySlot);
+    if (listings.length || summary) {
+      const payload = { subject: p.frequency, occurrence: discoverySlot, listings: listings.map(r => (JSON.parse(r.payload) as Payload).subject), summary };
+      if (queue(db, row.id, "digest", payload, now).changes) {
+        const fold = db.prepare("UPDATE deliveries SET sent_at=?,last_error='Included in digest' WHERE id=?");
+        listings.forEach(r => fold.run(now, r.id));
+      }
+    }
+  }
+  if (summaryDue && !hasSummary(db, row.id, weeklySlot)) queue(db, row.id, "summary", { subject: "weekly", occurrence: weeklySlot, summary: true }, now);
+}
+
+function hasSummary(db: DB, id: string, slot: string) {
+  return db.prepare(`SELECT 1 FROM deliveries WHERE profile_id=? AND kind IN ('summary','digest')
+    AND json_extract(payload,'$.summary')=1 AND json_extract(payload,'$.occurrence')=? LIMIT 1`).get(id, slot);
+}
+
+function listingItem(db: DB, pid: string, lid: string) {
+  const l = db.prepare(`SELECT l.title,l.company,l.url,m.score FROM listings l JOIN matches m ON m.listing_id=l.id
+    WHERE m.profile_id=? AND l.id=? AND m.score>=70 AND l.closed_at IS NULL`).get(pid, lid) as
+    { title: string; company: string; url: string | null; score: number } | undefined;
+  if (!l) return;
+  const origins = db.prepare(`SELECT DISTINCT json_extract(s.config,'$.provider') AS provider, o.url
+    FROM origins o JOIN sources s ON s.id=o.source_id WHERE o.listing_id=? ORDER BY provider, o.url`)
+    .all(lid) as { provider: string; url: string }[];
+  const label = l.title + " at " + l.company + " (" + l.score + "% match)";
+  return origins.length ? origins.map(origin => ({
+    label: label + " via " + origin.provider[0]!.toUpperCase() + origin.provider.slice(1), url: origin.url,
+  })) : [{ label, url: l.url }];
+}
+
+function summaryItems(db: DB, pid: string, now: string, p: Prefs) {
+  const since = new Date(Date.parse(now) - 7 * DAY).toISOString(), until = new Date(Date.parse(now) + 7 * DAY).toISOString();
+  const counts = db.prepare(`SELECT (SELECT count(*) FROM applications WHERE profile_id=? AND created_at>? AND created_at<=?) newApps,
+    (SELECT count(DISTINCT a.id) FROM transitions t JOIN applications a ON a.id=t.application_id
+    WHERE a.profile_id=? AND t.at>? AND t.at<=? AND t."to" IN ('Online Assessment','Interviewing','Offer','Accepted','Rejected')) responses`)
+    .get(pid, since, now, pid, since, now) as { newApps: number; responses: number };
+  const events = db.prepare(eventSelect + " AND e.starts_at>? AND e.starts_at<=? ORDER BY e.starts_at").all(pid, now, until) as Event[];
+  return [{ label: counts.newApps + " new applications · " + counts.responses + " responses · " + events.length + " upcoming events" },
+    ...events.map(e => eventItem(e, p))];
+}
+
+function eventItem(e: Event, p: Prefs) {
+  const when = local(e.starts_at, p.timezone);
+  return { label: e.kind + " · " + e.title + " at " + e.company + " · " + when.date + " " + when.clock + " (" + p.timezone + ")", url: e.url };
+}
+
+function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
+  const data = JSON.parse(r.payload) as Payload, pid = r.profile_id;
+  if (r.kind === "event") {
+    const e = db.prepare(eventSelect + " AND e.id=?").get(pid, data.subject) as Event | undefined;
+    if (!e || data.occurrence !== e.starts_at + "/" + data.window || eventWindow(e.kind, e.starts_at, now, p.timezone) !== data.window) return null;
+    return { subject: "Upcoming " + e.kind, items: [eventItem(e, p)] };
+  }
+  if (r.kind === "follow") {
+    const app = db.prepare(appSelect + " AND a.id=?").get(pid, data.subject) as App | undefined;
+    if (!app || app.moved_at !== data.occurrence || Date.parse(now) - Date.parse(app.moved_at) < p.followUpDays * DAY) return null;
+    return { subject: "Time to follow up", items: [{ label: app.title + " at " + app.company + " · " + app.stage, url: app.url }] };
+  }
+  const ids = r.kind === "listing" ? [data.subject] : data.listings ?? [];
+  const items: Notice["items"] = [];
+  for (const id of ids) { const links = listingItem(db, pid, id); if (links) items.push(...links); }
+  if (data.summary) items.unshift(...summaryItems(db, pid, now, p));
+  if (!items.length) return null;
+  return { subject: data.summary ? "Your weekly Shortlist summary" : r.kind === "listing" ? "New Shortlist match" : "Your Shortlist matches", items };
+}
+
+export async function sendTestEmail(db: DB, profileId: string) {
+  const row = profile(db, profileId);
+  const recipient = row && prefs(row).email;
+  if (!recipient) throw new Error("Configure a recipient before sending a test email.");
+  return sendMail(recipient, randomUUID(), { subject: "Shortlist test email", items: [{ label: "Your Shortlist email notifications are connected." }] });
+}
+
+const LEASE_MS = 120_000;
+function holdLease(db: DB, owner: string, now: string) {
+  return !!db.prepare(`INSERT INTO leases(name,owner,expires_at) VALUES('notifications',?,?)
+    ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
+    WHERE leases.owner=excluded.owner OR leases.expires_at<=?`).run(owner, new Date(Date.parse(now) + LEASE_MS).toISOString(), now).changes;
+}
+
+function claim(db: DB, owner: string, now: string) {
+  return db.transaction(() => {
+    if (!holdLease(db, owner, now)) return;
+    const row = db.prepare(`SELECT d.* FROM deliveries d JOIN profiles p ON p.id=d.profile_id WHERE ${pending}
+      AND due_at<=? AND (kind<>'listing' OR json_extract(p.settings,'$.preferences.frequency')='instant')
+      ORDER BY due_at,d.id LIMIT 1`).get(now, now) as Row | undefined;
+    if (!row) return;
+    const p = prefs(profile(db, row.profile_id)!);
+    const content = p.email && notice(db, row, p, now);
+    if (!content || !p.email) {
+      db.prepare("UPDATE deliveries SET sent_at=?,last_error='No longer eligible',claimed_by=NULL,claimed_until=NULL WHERE id=?").run(now, row.id);
+      return { skipped: true } as const;
+    }
+    const allowed = nextPermitted(Date.parse(now), p);
+    if (allowed !== now) {
+      db.prepare("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL WHERE id=?").run(allowed, row.id);
+      return { skipped: true } as const;
+    }
+    db.prepare("UPDATE deliveries SET claimed_by=?,claimed_until=?,attempts=attempts+1 WHERE id=?")
+      .run(owner, new Date(Date.parse(now) + LEASE_MS).toISOString(), row.id);
+    return { skipped: false, row, recipient: p.email, content } as const;
+  }).immediate();
+}
+
+export async function tick(db: DB, owner: string, clock = () => new Date(), send = sendMail) {
+  const now = clock().toISOString();
+  const elected = db.transaction(() => {
+    if (!holdLease(db, owner, now)) return false;
+    for (const p of db.prepare("SELECT * FROM profiles").all() as ProfileRow[]) plan(db, p, now);
+    return true;
+  }).immediate();
+  if (!elected) return false;
+  for (let i = 0; i < 250; i++) {
+    const work = claim(db, owner, clock().toISOString());
+    if (!work) break;
+    if (work.skipped) continue;
+    try {
+      await send(work.recipient, work.row.dedupe_key, work.content);
+      db.prepare("UPDATE deliveries SET sent_at=?,claimed_by=NULL,claimed_until=NULL,last_error=NULL WHERE id=? AND claimed_by=?")
+        .run(clock().toISOString(), work.row.id, owner);
+    } catch {
+      const retry = clock().getTime() + Math.min(360, 2 ** Math.min(10, work.row.attempts)) * 60_000;
+      db.prepare("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL,last_error='Mail delivery failed' WHERE id=? AND claimed_by=?")
+        .run(new Date(retry).toISOString(), work.row.id, owner);
+    }
+  }
+  return true;
+}
+
+export function startScheduler(db: DB, syncDueSources: () => Promise<unknown>) {
+  const owner = randomUUID();
+  let running = false, stopped = false;
+  async function run() {
+    if (running || stopped) return;
+    running = true;
+    const renew = setInterval(() => {
+      try {
+        const now = new Date();
+        const until = new Date(now.getTime() + LEASE_MS).toISOString();
+        db.prepare("UPDATE leases SET expires_at=? WHERE name='notifications' AND owner=? AND expires_at>?")
+          .run(until, owner, now.toISOString());
+        db.prepare("UPDATE deliveries SET claimed_until=? WHERE claimed_by=? AND sent_at IS NULL").run(until, owner);
+      } catch { /* A temporary database lock can be retried at the next renewal. */ }
+    }, 30_000);
+    renew.unref();
+    try {
+      if (await tick(db, owner) && !stopped && holdLease(db, owner, new Date().toISOString())) await syncDueSources();
+    } catch { console.error("Shortlist scheduler could not finish this tick."); }
+    finally {
+      clearInterval(renew);
+      running = false;
+      if (stopped) release();
+    }
+  }
+  function release() {
+    db.prepare("DELETE FROM leases WHERE name='notifications' AND owner=?").run(owner);
+  }
+  const timer = setInterval(() => { void run(); }, 60_000);
+  timer.unref();
+  void run();
+  return () => { stopped = true; clearInterval(timer); if (!running) release(); };
+}

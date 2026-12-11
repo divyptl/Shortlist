@@ -1,0 +1,47 @@
+import { z } from "zod";
+import { AddApplication, EditApplication, EventInput, Id, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
+import { calendarFeed, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
+import { handleExport, handleImport } from "../integration/portability";
+import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
+import { data, endpoint, parse } from "./http";
+import { createListing, listMatches, lookupListing } from "./listings";
+import { dashboard } from "./metrics";
+import { createSource, enableSource, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
+
+const ProfileRef = z.strictObject({ profileId: Id });
+export const profilesGet = endpoint(() => data(listProfiles()));
+export const profilesPost = endpoint(async req => data(saveProfile(await parse(ProfileInput, req)), 201));
+export const profileGet = endpoint((_, { id }) => data(getProfile(Id.parse(id))));
+export const profilePut = endpoint(async (req, { id }) => data(saveProfile(await parse(ProfileInput, req), Id.parse(id))));
+export const workspaceGet = endpoint(() => data(getWorkspace()));
+export const activePut = endpoint(async req => data(selectProfile((await parse(ProfileRef, req)).profileId)));
+export const sourcesGet = endpoint(() => data(listSources()));
+export const sourcesPost = endpoint(async req => data(createSource(await parse(SourceConfig, req)), 201));
+export const sourcePatch = endpoint(async (req, { id }) => data(enableSource(Id.parse(id), (await parse(SourcePatch, req)).enabled)));
+export const sourceSync = endpoint((_, { id }) => syncSource(Id.parse(id)));
+export const listingsGet = endpoint((_, __, query) => {
+  const profileId = Id.parse(query.get("profileId"));
+  if (query.has("url")) return data(lookupListing(profileId, WebUrl.parse(query.get("url"))));
+  const limit = z.coerce.number().int().min(1).max(200).parse(query.get("limit") ?? 50);
+  return Response.json(listMatches(profileId, query.get("cursor"), limit));
+});
+export const listingsPost = endpoint(async req => data(createListing(await parse(ListingInput, req)), 201));
+export const appsGet = endpoint((_, __, q) => data(listApplications(Id.parse(q.get("profileId")))));
+export const appsPost = endpoint(async req => data(createApplication(await parse(AddApplication, req)), 201));
+export const appGet = endpoint((_, { id }) => data(applicationDetail(Id.parse(id))));
+export const appPatch = endpoint(async (req, { id }) => data(editApplication(Id.parse(id), await parse(EditApplication, req))));
+export const stagePost = endpoint(async (req, { id }) => data(moveApplication(Id.parse(id), await parse(MoveStage, req))));
+export const eventsPost = endpoint(async (req, { id }) => data(addEvent(Id.parse(id), await parse(EventInput, req)), 201));
+export const eventPut = endpoint(async (req, { id }) => data(editEvent(Id.parse(id), await parse(EventInput, req))));
+export const eventDelete = endpoint((_, { id }) => {
+  deleteEvent(Id.parse(id));
+  return new Response(null, { status: 204 });
+});
+export const metricsGet = endpoint((_, __, q) => data(dashboard(Id.parse(q.get("profileId")))));
+export const emailTest = endpoint(async req => testEmail((await parse(ProfileRef, req)).profileId));
+export const calendarRotate = endpoint(() => rotateCalendar());
+export const calendarGet = endpoint((_, { token }) => calendarFeed(z.string().min(1).parse(token)), true);
+export const exportGet = endpoint(req => handleExport(req));
+export const importPost = endpoint(req => handleImport(req));
+export const sessionPost = endpoint(req => session(req), true);
+export const sessionDelete = endpoint(req => session(req));

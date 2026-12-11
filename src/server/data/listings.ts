@@ -1,0 +1,72 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
+import { z } from "zod";
+import { Id, Instant, ListingInput, type ListingData } from "../../contracts/types";
+import { getDb, orm } from "../../db/client";
+import { listings, matches, origins, sources } from "../../db/schema";
+import { canonicalKey } from "../../sources";
+import { DataError, required } from "./errors";
+import { matchForProfile } from "./matching";
+import { getProfile, listProfiles } from "./profiles";
+
+export function unpackListing({ canonicalKey: _key, ...listing }: typeof listings.$inferSelect): ListingData {
+  void _key;
+  return listing;
+}
+
+export const getListing = (id: string) => unpackListing(required(orm().select().from(listings).where(eq(listings.id, id)).get(), "Listing"));
+
+export function createListing(input: z.infer<typeof ListingInput>) {
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  const key = input.url ? canonicalKey(input) : "manual:" + id;
+  return getDb().transaction(() => {
+    const created = orm().insert(listings).values({ ...input, id, canonicalKey: key, firstSeenAt: now, lastSeenAt: now })
+      .onConflictDoNothing().returning().get();
+    if (!created) return unpackListing(required(orm().select().from(listings).where(eq(listings.canonicalKey, key)).get(), "Listing"));
+    const listing = unpackListing(created);
+    for (const profile of listProfiles()) matchForProfile(profile, listing, now);
+    return listing;
+  }).immediate();
+}
+
+export function lookupListing(profileId: string, url: string) {
+  getProfile(profileId);
+  const keyForUrl = (link: string) => canonicalKey({ url: link, company: "", title: "", description: "", location: null, remote: null,
+    opportunity: null, experience: null, pay: null, postedAt: null });
+  const key = keyForUrl(url);
+  const found = orm().select().from(listings).where(eq(listings.canonicalKey, key)).get();
+  if (found) return unpackListing(found);
+  const rows = getDb().prepare<[], { url: string; listing_id: string }>("SELECT url, listing_id FROM origins");
+  for (const origin of rows.iterate()) {
+    if (keyForUrl(origin.url) === key) return getListing(origin.listing_id);
+  }
+  return null;
+}
+
+const Cursor = z.tuple([z.int().min(0).max(100), Instant, Id]);
+
+export function listMatches(profileId: string, cursor: string | null, limit: number) {
+  getProfile(profileId);
+  let after;
+  if (cursor) {
+    try {
+      const [score, at, id] = Cursor.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
+      after = or(lt(matches.score, score), and(eq(matches.score, score), lt(matches.sortAt, at)),
+        and(eq(matches.score, score), eq(matches.sortAt, at), lt(matches.listingId, id)));
+    } catch { throw new DataError("invalid_input", "Invalid listing cursor."); }
+  }
+  const rows = orm().select().from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
+    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), after)).orderBy(desc(matches.score), desc(matches.sortAt), desc(matches.listingId))
+    .limit(limit + 1).all();
+  const data = rows.slice(0, limit).map(({ listings: row, matches: { score, reasons, matchedAt, sortAt } }) => {
+    const attribution = orm().select({ origin: origins, config: sources.config }).from(origins)
+      .innerJoin(sources, eq(origins.sourceId, sources.id)).where(eq(origins.listingId, row.id))
+      .orderBy(origins.sourceId, origins.externalId).all();
+    return { listing: unpackListing(row), match: { score, reasons, matchedAt, sortAt },
+      origins: attribution.map(({ origin, config }) => ({ ...origin, provider: config.provider })) };
+  });
+  const last = data.at(-1);
+  const nextCursor = last && rows.length > limit ? Buffer.from(JSON.stringify([last.match.score, last.match.sortAt, last.listing.id])).toString("base64url") : null;
+  return { data, nextCursor };
+}
