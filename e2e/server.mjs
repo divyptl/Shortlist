@@ -25,7 +25,8 @@ await new Promise((resolve,reject)=>{inbox.once("error",reject);inbox.listen(384
 Object.assign(process.env,{DATA_DIR:dir,TRACKER_PASSWORD:"",NEXT_TELEMETRY_DISABLED:"1",MAIL_TRANSPORT:"smtp",
   MAIL_FROM:"tracker@example.test", SMTP_HOST:"127.0.0.1",SMTP_PORT:"38464",SMTP_SECURE:"true",SMTP_USER:"",SMTP_PASS:""});
 // Keep discovery offline and repeatable: public feeds answer with empty fixtures and other outbound hosts are refused.
-const feeds = { "remotive.com": { jobs: [] }, "www.arbeitnow.com": { data: [], links: { next: null } } };
+const feeds = { "remotive.com": { jobs: [] }, "www.arbeitnow.com": { data: [], links: { next: null } },
+  "boards-api.greenhouse.io": { jobs: [] }, "api.ashbyhq.com": { jobs: [] }, "api.lever.co": [] };
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);

@@ -132,7 +132,8 @@ it("authenticates same-origin writes and invalidates the signed cookie on logout
 describe("discovery defaults", () => {
   const base = { preferences: defaultPreferences("UTC"), opportunities: ["internship" as const], roles: [], keywords: [], locations: [],
     companies: [], experience: [], minimumPay: null, remoteOnly: false };
-  const providers = (result: ReturnType<typeof enableDiscoveryDefaults>) => result.sources.map(source => source.config.provider).sort();
+  const boards = new Set(["greenhouse", "lever", "ashby"]);
+  const providers = (result: ReturnType<typeof enableDiscoveryDefaults>) => result.sources.map(source => source.config.provider).filter(p => !boards.has(p)).sort();
   it("enables Remotive and Arbeitnow, and explains how to add Adzuna", () => {
     const p = saveProfile({ ...base, name: "Berlin", countries: ["DE"] });
     const result = enableDiscoveryDefaults(p.id, {});
@@ -140,6 +141,10 @@ describe("discovery defaults", () => {
     expect(result.sources.every(source => source.enabled && source.lastAttemptAt === null)).toBe(true);
     expect(result.skipped).toEqual([{ provider: "adzuna", reason: "Set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env and restart to add Adzuna." }]);
     expect(providers(enableDiscoveryDefaults(p.id, {}))).toEqual(["arbeitnow", "remotive"]);
+    // Internship starter boards in Europe come along, and repeating the call reuses them.
+    const companyBoards = result.sources.filter(source => boards.has(source.config.provider));
+    expect(companyBoards.map(source => source.config)).toContainEqual({ provider: "greenhouse", slug: "celonis" });
+    expect(enableDiscoveryDefaults(p.id, {}).sources.filter(source => boards.has(source.config.provider)).length).toBe(companyBoards.length);
   });
   it("adds Adzuna for the profile country and role when keys exist, and skips Arbeitnow outside Europe", () => {
     const p = saveProfile({ ...base, name: "Pune", countries: ["IN"], roles: ["Data analyst"] });

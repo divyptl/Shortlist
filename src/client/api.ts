@@ -14,5 +14,5 @@ export async function api<T>(path: string, init?: RequestInit) {
   return (await request<{data:T}>(path, init)).data;
 }
 export function apiPage<T>(path:string, init?:RequestInit) {
-  return request<{data:T;nextCursor:string|null}>(path,init);
+  return request<{data:T;nextCursor:string|null;total?:number}>(path,init);
 }

@@ -47,7 +47,7 @@ npm run dev
 
 ### 4. Open it
 
-Go to [http://127.0.0.1:3000](http://127.0.0.1:3000). Choose your opportunity types, then roles, countries and skills, then an optional email address. When you create the profile, Shortlist turns on the public feeds that fit it and runs the first sync. Discovery shows the progress for each source.
+Go to [http://127.0.0.1:3000](http://127.0.0.1:3000). Choose your opportunity types and target season (such as Summer 2027), then roles, countries, skills and optionally your resume, then an optional email address. When you create the profile, Shortlist turns on the public feeds and the company boards that fit it and runs the first check. Jobs shows the progress for each source.
 
 ### Stop, update and restart
 
@@ -83,7 +83,7 @@ To restore, open **Settings → Import data**, choose the JSON backup, preview i
 - **`npm ci` fails or the engine is unsupported.** Run `node --version`. It must start with `v24`. Install Node 24, reopen the terminal and try again.
 - **Windows build errors during `npm ci`.** Use official 64-bit Node 24 and run the command from the project folder. Docker avoids this because the image includes the SQLite binaries.
 - **Mail settings did nothing.** Docker needs `docker compose up -d --force-recreate` after editing `.env`. At startup the server logs one line beginning `Shortlist mail:` that says whether mail is ready and names any missing variables. See it with `docker compose logs shortlist` or in the Node terminal.
-- **Discovery is empty.** Open **Discovery** to see each source's sync state, select **Sync now**, or add company boards in **Settings → Job sources**.
+- **Jobs is empty.** Open **Jobs** to see each source's state, select **Add recommended** or **Check now**, or add company boards in **Settings → Job sources**. Remove a source that keeps failing with its trash button.
 - **The page does not load after an update.** Run `docker compose logs shortlist` or read the Node terminal output for the error.
 
 See the [20-minute walkthrough](docs/MANUAL-TEST.md) to check a new installation.
@@ -98,9 +98,11 @@ The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for
 
 ## Discovery and tracking
 
-Choose target countries and enter your skills in the profile editor. Discovery shows a preference score alongside the requirements detected in the listing text. Expand the fit details to see missing skills, or filter to listings where you meet every detected requirement. Check the original posting for qualifications the vocabulary does not cover.
+Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills. Check the original posting for qualifications the vocabulary does not cover.
 
-After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and Adzuna for the profile's country and first role once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. Discovery then syncs them one at a time and shows the progress. When nothing has arrived yet, Discovery lists the enabled sources with their sync state, a **Sync now** button and a link to Job sources. A source you paused stays paused.
+Shortlist reads public job board APIs (Greenhouse, Lever, Ashby and the feeds below). Employers that only post on their own careers sites, such as Amazon, Google and Microsoft, can't be read automatically; **Search other job sites** at the bottom of Jobs links to their searches.
+
+After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and Adzuna for the profile's country and first role once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. It also adds the starter company boards that fit the profile's job types and regions. Jobs then checks them one at a time and shows the progress. When nothing has arrived yet, Jobs lists the sources with their state, **Add recommended company boards**, **Check now** and a link to Job sources. A source you paused stays paused.
 
 In **Settings → Job sources** you can add company boards three ways. Shortlist reads the address on your device and never opens the careers page.
 
@@ -116,7 +118,7 @@ Search shortcuts open other platforms in a new tab. The [summer internships](htt
 - **Email alerts (experimental):** filter job alert emails into one label, set `ALERT_IMPORT_ENABLED=true`, and add an **Email alerts** source with that label. Shortlist reads the label with your mail app password without marking anything read, keeps links to known job sites, and never opens them.
 - Switch between search profiles using the sidebar. Use the board or sortable table, save filters in your browser, and open an application to record contacts, referrals, resume versions, compensation, events and stage history.
 - Press **Ctrl/Cmd+K** for commands, **N** to add an application and **/** to focus filters. A stage menu supports keyboard moves on the board.
-- **Today** is the home page: deadlines and interviews in the next 7 days, applications waiting on a follow-up, saved postings that closed, and new matches of 70% or more, each with a one-click action. A chip tracks your weekly goal.
+- **Jobs** is the home page. **Today** lists deadlines and interviews in the next 7 days, applications waiting on a follow-up, saved postings that closed, and new matches of 70% or more, each with a one-click action. A chip tracks your weekly goal.
 - **Message templates** on each application write a follow-up, referral ask or thank-you from the role, company and your contacts. They are short and casual by default, with a formal option. Edit, then copy or open in your mail app. **Mark followed up** restarts the reminder.
 - **Duplicate guard:** adding the same company and role that you already track, in any profile, shows a warning first. The extension mentions it too.
 - **Closed postings:** when a Greenhouse, Lever or Ashby board stops listing a job, its applications show **Posting closed**. You get one email for saved roles that close, unless you turn that off in the profile's notification preferences.
@@ -137,7 +139,7 @@ Configure optional integrations in `.env`, then restart (`docker compose up -d -
 
 **Settings → Notifications** shows the mail status: the transport, the names of any missing variables (never their values), whether this profile has a recipient, and the last test result. **Send test** reports a specific reason when it fails: no recipient, mail not configured, sign-in rejected, server unreachable or port blocked, a TLS setting mismatch, or a message the provider refused. The server log records the provider's error code. On success it shows "Accepted by Gmail for you@example.com. Check inbox and spam." Acceptance means the provider took the message; check that it arrived.
 
-Set the recipient, digest frequency, time zone and quiet hours in the profile editor. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and weekly summaries. While mail is not configured these reminders wait in the queue without using retry attempts, and they send once mail is configured if they are still relevant. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
+Set the alert email and frequency in **Resume & alerts** (time zone and quiet hours are under **All matching preferences**). When a company opens a role scoring 70% or more, Shortlist emails you; jobs that were already open when a source was first added don't trigger emails. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and weekly summaries. While mail is not configured these reminders wait in the queue without using retry attempts, and they send once mail is configured if they are still relevant. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
 
 Create a calendar URL in Settings and subscribe from a calendar client that can reach the server. The URL grants read access to events across profiles. Rotating it revokes the previous subscription. Google Calendar cannot subscribe to a localhost URL, because Google's servers fetch the feed and cannot reach your computer. Use a desktop calendar app such as Apple Calendar, Outlook or Thunderbird on the same computer, or serve Shortlist over a reachable HTTPS address.
 

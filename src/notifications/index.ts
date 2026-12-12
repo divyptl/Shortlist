@@ -101,14 +101,16 @@ function hasSummary(db: DB, id: string, slot: string) {
 }
 
 function listingItem(db: DB, pid: string, lid: string) {
-  const l = db.prepare(`SELECT l.title,l.company,l.url,m.score FROM listings l JOIN matches m ON m.listing_id=l.id
+  const l = db.prepare(`SELECT l.title,l.company,l.location,l.url,m.score,m.fit FROM listings l JOIN matches m ON m.listing_id=l.id
     WHERE m.profile_id=? AND l.id=? AND m.score>=70 AND l.closed_at IS NULL`).get(pid, lid) as
-    { title: string; company: string; url: string | null; score: number } | undefined;
+    { title: string; company: string; location: string | null; url: string | null; score: number; fit: string } | undefined;
   if (!l) return;
+  const fit = JSON.parse(l.fit) as { met: string[]; total: number };
+  const skills = fit.total ? " · you have " + fit.met.length + " of " + fit.total + " listed skills" : "";
   const origins = db.prepare(`SELECT DISTINCT json_extract(s.config,'$.provider') AS provider, o.url
     FROM origins o JOIN sources s ON s.id=o.source_id WHERE o.listing_id=? ORDER BY provider, o.url`)
     .all(lid) as { provider: string; url: string }[];
-  const label = l.title + " at " + l.company + " (" + l.score + "% match)";
+  const label = l.title + " at " + l.company + (l.location ? " · " + l.location : "") + " · " + l.score + "% match" + skills;
   return origins.length ? origins.map(origin => ({
     label: label + " via " + origin.provider[0]!.toUpperCase() + origin.provider.slice(1), url: origin.url,
   })) : [{ label, url: l.url }];
@@ -153,7 +155,11 @@ function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   for (const id of ids) { const links = listingItem(db, pid, id); if (links) items.push(...links); }
   if (data.summary) items.unshift(...summaryItems(db, pid, now, p));
   if (!items.length) return null;
-  return { subject: data.summary ? "Your weekly Shortlist summary" : r.kind === "listing" ? "New Shortlist match" : "Your Shortlist matches", items };
+  if (r.kind === "listing") {
+    const l = db.prepare("SELECT title,company FROM listings WHERE id=?").get(data.subject) as { title: string; company: string };
+    return { subject: "New posting: " + l.title + " at " + l.company, items };
+  }
+  return { subject: data.summary ? "Your weekly Shortlist summary" : "New postings that match you", items };
 }
 
 type Outcome = z.infer<typeof MailTestOutcome>;

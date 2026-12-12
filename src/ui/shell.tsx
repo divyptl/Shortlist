@@ -38,6 +38,8 @@ export type AppShellProps = {
   onFocusFilters: () => void;
   commandActions?: CommandAction[];
   title?: string;
+  /** Shows the Add application button in the top bar. */
+  showAdd?: boolean;
 };
 
 function ProfilePicker({
@@ -143,6 +145,7 @@ export function AppShell({
   onFocusFilters,
   commandActions = [],
   title = "Applications",
+  showAdd = true,
 }: AppShellProps) {
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
@@ -264,7 +267,7 @@ export function AppShell({
             >
               <Search aria-hidden="true" /><span>Search</span><kbd>Ctrl K</kbd>
             </Button>
-            <Button onClick={onAddApplication}><Plus aria-hidden="true" /><span>Add application</span></Button>
+            {showAdd && <Button onClick={onAddApplication}><Plus aria-hidden="true" /><span>Add application</span></Button>}
           </div>
         </header>
         <main className="ui-main">{children}</main>

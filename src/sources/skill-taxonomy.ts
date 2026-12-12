@@ -38,6 +38,9 @@ const aliases: Record<string, string> = {
   "google analytics 4":"Google Analytics", "powerbi":"Power BI", "ms excel":"Excel", "spreadsheet modeling":"Excel",
 };
 
+/** Soft skills are rarely listed on a resume, so they are left out when comparing a resume with a posting. */
+export const softSkills = new Set("Communication|Collaboration|Leadership|Mentoring|Problem solving|Critical thinking|Attention to detail|Time management|Adaptability|Ownership|Decision making|Strategic planning".split("|"));
+
 const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}+#.]+/gu, " ").trim().replace(/\s+/g, " ");
 const lookup = new Map<string, string>();
 for (const skill of names) lookup.set(normalize(skill), skill);

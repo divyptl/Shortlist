@@ -70,7 +70,7 @@ describe("scheduler", () => {
     await tick(db, "one", clock, send);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![2].items).toEqual([
-      { label: "0 new applications · 0 responses · 0 upcoming events" }, { label: "Engineer at Shortlist (80% match)", url: null }]);
+      { label: "0 new applications · 0 responses · 0 upcoming events" }, { label: "Engineer at Shortlist · 80% match", url: null }]);
   });
   it("ghosts once and preserves applications with upcoming interviews", async () => {
     const db = setup({ email: null }); addApp(db); addEvent(db, "2026-12-08T02:00:00.000Z");

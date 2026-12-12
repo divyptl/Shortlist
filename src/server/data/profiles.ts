@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDb, orm } from "../../db/client";
-import { profiles, workspace, sources } from "../../db/schema";
-import { ProfileInput, type SourceConfig } from "../../contracts/types";
+import { listings, origins, profiles, workspace, sources } from "../../db/schema";
+import { ProfileInput, type Resume, type SourceConfig } from "../../contracts/types";
 import { DataError, required } from "./errors";
 import { rebuildProfileMatches } from "./matching";
 
@@ -28,7 +28,9 @@ export function saveProfile(input: z.input<typeof ProfileInput>, id?: string) {
   return getDb().transaction(() => {
     const profileId = id ?? randomUUID();
     if (id) {
-      getProfile(id);
+      const current = getProfile(id);
+      // The resume changes only through its own upload and remove routes, so profile edits keep it.
+      settings.resume = current.resume;
       orm().update(profiles).set({ settings }).where(eq(profiles.id, id)).run();
     } else {
       orm().insert(profiles).values({ id: profileId, settings, createdAt: new Date().toISOString() }).run();
@@ -72,4 +74,32 @@ export function createSource(config: z.infer<typeof SourceConfig>) {
 
 export function enableSource(id: string, enabled: boolean) {
   return unpackSource(required(orm().update(sources).set({ enabled }).where(eq(sources.id, id)).returning().get(), "Source"));
+}
+
+/** Replaces or clears the profile's resume skills and rebuilds its matches. */
+export function setResume(id: string, resume: z.infer<typeof Resume> | null) {
+  return getDb().transaction(() => {
+    const { id: _id, createdAt: _created, ...settings } = getProfile(id);
+    void _id; void _created;
+    orm().update(profiles).set({ settings: ProfileInput.parse({ ...settings, resume }) }).where(eq(profiles.id, id)).run();
+    rebuildProfileMatches(id);
+    return getProfile(id);
+  }).immediate();
+}
+
+/**
+ * Removes a source. Its attribution goes with it, and listings that no other source found and no
+ * application tracks are deleted along with their matches. Tracked listings stay.
+ */
+export function deleteSource(id: string) {
+  getDb().transaction(() => {
+    required(orm().select({ id: sources.id }).from(sources).where(eq(sources.id, id)).get(), "Source");
+    const orphaned = sql`${listings.id} in (select o.listing_id from origins o where o.source_id = ${id})
+      and not exists (select 1 from origins o2 where o2.listing_id = ${listings.id} and o2.source_id <> ${id})
+      and not exists (select 1 from applications a where a.listing_id = ${listings.id})`;
+    const doomed = orm().select({ id: listings.id }).from(listings).where(orphaned).all().map(row => row.id);
+    orm().delete(origins).where(eq(origins.sourceId, id)).run();
+    for (const listingId of doomed) orm().delete(listings).where(eq(listings.id, listingId)).run();
+    orm().delete(sources).where(eq(sources.id, id)).run();
+  }).immediate();
 }

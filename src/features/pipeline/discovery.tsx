@@ -1,74 +1,162 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bookmark, Check, ExternalLink, MapPin, Search } from "lucide-react";
+import { Bookmark, Check, ChevronDown, ExternalLink, Search, X } from "lucide-react";
 import { api, apiPage } from "@/client/api";
 import type { ApplicationData } from "../../contracts/types";
 import { Button, EmptyState, ErrorState, LoadingState } from "../../ui/primitives";
-import { errorMessage, type MatchRow, type Row } from "./model";
+import { errorMessage, readLocal, writeLocal, type MatchRow, type Row } from "./model";
 import { DiscoverySources } from "./sync";
+import { activeFilterCount, emptyJobFilters, filterQuery, JobFilters, matchLabel, plainReason, postedLabel, type JobFilterValues } from "./job-filters";
 
-export type DiscoveryOptions = { setup: boolean; adzunaConfigured: boolean };
-export function Discovery({ profileId, tracked, onSave, text, reset, options }: {
-  profileId: string; tracked: Row[]; onSave: () => void; text: string; reset: () => void; options: DiscoveryOptions;
+export type DiscoveryOptions = { setup: boolean; adzunaConfigured: boolean; season: string | null };
+
+const typeOptions = [["", "Any type"], ["internship", "Internship"], ["full-time", "Full-time"], ["co-op", "Co-op"],
+  ["part-time", "Part-time"], ["research", "Research"], ["freelance", "Freelance"]] as const;
+const postedOptions = [["", "Any time"], ["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
+const matchOptions = [["", "Any match"], ["70", "Good match (70+)"], ["85", "Great match (85+)"]] as const;
+const placeOptions = [["", "Remote or on-site"], ["remote", "Remote only"], ["onsite", "On-site only"]] as const;
+const skillOptions = [["", "Any skills"], ["most", "Most of my skills"], ["all", "All of my skills"]] as const;
+
+export function Discovery({ profileId, tracked, onSave, options }: {
+  profileId: string; tracked: Row[]; onSave: () => void; options: DiscoveryOptions;
 }) {
+  const storageKey = `shortlist.v1.discovery.filters.${profileId}`;
+  const [filters, setFilters] = useState<JobFilterValues>(emptyJobFilters);
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<MatchRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [fullyMeetsRequirements, setFullyMeetsRequirements] = useState(false);
   const loadingPage = useRef(false);
+  const search = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const stored = JobFilters.safeParse(JSON.parse(readLocal(storageKey) ?? "null"));
+      if (stored.success) { setFilters(stored.data); setQuery(stored.data.q); }
+      else if (options.season) setFilters(previous => ({ ...previous, season: "profile" }));
+    } catch { /* Start from the defaults. */ }
+    const focus = () => search.current?.focus();
+    window.addEventListener("shortlist:filter", focus);
+    return () => window.removeEventListener("shortlist:filter", focus);
+  }, [storageKey, options.season]);
+
+  // Typing waits briefly before searching so each keystroke doesn't reload the list.
+  useEffect(() => {
+    const timer = setTimeout(() => setFilters(previous => previous.q === query ? previous : { ...previous, q: query }), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const update = (patch: Partial<JobFilterValues>) => setFilters(previous => {
+    const next = { ...previous, ...patch };
+    writeLocal(storageKey, JSON.stringify(next));
+    return next;
+  });
+  const clear = () => { setQuery(""); setFilters(emptyJobFilters); writeLocal(storageKey, JSON.stringify(emptyJobFilters)); };
+
   const load = useCallback(async (after: string | null, signal?: AbortSignal) => {
     setLoading(true); loadingPage.current = true; setError("");
     try {
-      const query = new URLSearchParams({ profileId, limit: "50", fullyMeetsRequirements: String(fullyMeetsRequirements) });
-      if (after) query.set("cursor", after);
-      const result = await apiPage<MatchRow[]>("/api/listings?" + query, { signal });
+      const params = filterQuery(filters, profileId, options.season !== null);
+      if (after) params.set("cursor", after);
+      const result = await apiPage<MatchRow[]>("/api/listings?" + params, { signal });
       if (!signal?.aborted) {
-        setItems(previous => after ? [...previous, ...result.data] : result.data); setCursor(result.nextCursor);
+        setItems(previous => after ? [...previous, ...result.data] : result.data);
+        setCursor(result.nextCursor);
+        setTotal(result.total ?? null);
       }
     } catch (e) { if (!signal?.aborted) setError(errorMessage(e)); }
     finally { if (!signal?.aborted) { setLoading(false); loadingPage.current = false; } }
-  }, [profileId, fullyMeetsRequirements]);
+  }, [profileId, filters, options.season]);
   useEffect(() => { const controller = new AbortController(); void load(null, controller.signal); return () => controller.abort(); }, [load, reload]);
-  const visible = items.filter(({ listing }) => [listing.company, listing.title, listing.location].some(v => v?.toLowerCase().includes(text.trim().toLowerCase())));
+
   const added = new Map(tracked.map(row => [row.listing.id, row.application.id]));
   async function save(row: MatchRow) {
     setSaving(row.listing.id); setNotice("");
     try {
       await api<ApplicationData>("/api/applications", { method: "POST", body: JSON.stringify({ profileId, listing: row.listing.id, stage: "Saved" }) });
-      setNotice("Saved " + row.listing.title + " to the pipeline."); onSave();
+      setNotice(`Saved “${row.listing.title}” to your applications.`); onSave();
     } catch (e) { setNotice(errorMessage(e)); onSave(); } finally { setSaving(null); }
   }
   const reloadListings = useCallback(() => setReload(i => i + 1), []);
-  const noListings = !loading && !error && !items.length && !fullyMeetsRequirements;
-  const sourcesPanel = <DiscoverySources setup={options.setup} adzunaConfigured={options.adzunaConfigured} empty={noListings} onSynced={reloadListings}/>;
-  if (loading && !items.length) return <>{sourcesPanel}<LoadingState label="Loading matches"/></>;
-  if (error && !items.length) return <>{sourcesPanel}<ErrorState title="Couldn’t load discovery" description={error} onRetry={reloadListings}/></>;
-  return <>{sourcesPanel}<span className="ui-sr-only" role="status">{notice}</span>
-    {notice && <p className="pl-notice">{notice}</p>}
-    <label className="pl-fit-filter"><input type="checkbox" checked={fullyMeetsRequirements} onChange={event => { setItems([]); setCursor(null); setFullyMeetsRequirements(event.currentTarget.checked); }} />Fully meets requirements</label>
-    {noListings ? null : visible.length ? <div className="pl-discovery">{visible.map(({ listing, match, origins }) => {
-      const app = added.get(listing.id), days = Math.max(0, Math.floor((Date.now() - Date.parse(listing.postedAt ?? listing.firstSeenAt)) / 86_400_000));
-      return <article key={listing.id}><div className="pl-discovery-main"><span className="pl-initial" aria-hidden="true">{listing.company[0]}</span>
-        <div><span className="pl-company">{listing.company}</span><h2>{listing.url ? <a href={listing.url} target="_blank" rel="noreferrer">{listing.title}<ExternalLink/></a> : listing.title}</h2>
-        <p className="pl-meta">{listing.location && <><MapPin/>{listing.location} · </>}{days === 0 ? "Today" : `${days}d ago`}</p>
-        <div className="pl-origins">{origins.length ? origins.map(origin => <a key={origin.sourceId + origin.externalId} href={origin.url} target="_blank" rel="noreferrer">{origin.provider}</a>) : "Manual listing"}</div></div></div>
-        <div className="pl-fit"><details className="pl-score"><summary>Fits your preferences · {match.score}%</summary>{match.reasons.length ? <ul>{match.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul> : <p>No matching preferences.</p>}</details>
-          <section className="pl-skills-fit" aria-label="Skills fit">{match.fit.total ? <>
-            <strong>You meet {match.fit.met.length} of {match.fit.total} requirements</strong>
-            {match.fit.missing.length > 0 ? <p>Missing: {match.fit.missing.join(", ")}</p> : <p>You meet every recognized requirement.</p>}
-          </> : <p>No recognized skill requirements</p>}</section></div>
-        {app ? <Link className="pl-tracked" href={`/applications/${app}`}><Check/>In pipeline</Link> :
-          <Button size="sm" disabled={!!saving} onClick={() => void save({ listing, match, origins })}><Bookmark/>{saving === listing.id ? "Saving…" : "Save"}</Button>}
-      </article>;
-    })}</div> : <EmptyState icon={<Search/>} title={fullyMeetsRequirements ? "No fully matching skill sets" : "No matching listings on this page"}
-      description={fullyMeetsRequirements ? "No listings with recognized requirements match every required skill in your profile yet." : "Try another role, company or location."}
-      action={fullyMeetsRequirements ? <Button onClick={() => setFullyMeetsRequirements(false)}>Show all listings</Button> : <Button onClick={reset}>Reset search</Button>}/>}
-    {error && <p role="alert" className="pl-error">{error}</p>}
-    {cursor && <Button disabled={loading} onClick={() => { if (!loadingPage.current) void load(cursor); }}>{loading ? "Loading…" : "Load more listings"}</Button>}
-  </>;
+  const filtered = activeFilterCount(filters) > 0;
+  // The season filter is on by default, so it alone doesn't count as the user narrowing the list.
+  const narrowed = activeFilterCount({ ...filters, season: "" }) > 0;
+  const nothingYet = !loading && !error && !items.length && !filtered;
+  const setupView = !loading && !error && !items.length && !narrowed;
+
+  const select = (label: string, value: string, choices: ReadonlyArray<readonly [string, string]>, onChange: (value: string) => void) =>
+    <label className="jb-filter"><span>{label}</span>
+      <span className="jb-select"><select aria-label={label} value={value} onChange={event => onChange(event.currentTarget.value)}>
+        {choices.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select><ChevronDown aria-hidden="true"/></span></label>;
+
+  return <div className="jb-page">
+    <div className="jb-intro">
+      <p className="jb-count" role="status" aria-live="polite">
+        {total === null ? "Loading jobs…" : <><strong>{total.toLocaleString()}</strong> open {total === 1 ? "job" : "jobs"}{filtered ? " match your filters" : ""}</>}
+      </p>
+      {options.season ? <p className="jb-season">Looking for <strong>{options.season}</strong> · <Link href="/profile">Change</Link></p>
+        : <p className="jb-season"><Link href="/profile">Set a target season</Link> to find roles like Summer 2027 internships.</p>}
+    </div>
+
+    <form className="jb-filters" role="search" aria-label="Filter jobs" onSubmit={event => event.preventDefault()}>
+      <label className="jb-filter jb-search"><span>Search</span>
+        <span className="jb-search-box"><Search aria-hidden="true"/><input ref={search} value={query} placeholder="Role, company or city"
+          onChange={event => setQuery(event.target.value)}/>{query && <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X/></button>}</span></label>
+      {select("Type", filters.type, typeOptions, type => update({ type: type as JobFilterValues["type"] }))}
+      {options.season && select("Season", filters.season, [["profile", options.season], ["", "Any season"]], season => update({ season: season as JobFilterValues["season"] }))}
+      {select("Location", filters.remote, placeOptions, remote => update({ remote: remote as JobFilterValues["remote"] }))}
+      {select("Posted", filters.posted, postedOptions, posted => update({ posted: posted as JobFilterValues["posted"] }))}
+      {select("Match", filters.minScore, matchOptions, minScore => update({ minScore: minScore as JobFilterValues["minScore"] }))}
+      {select("Skills", filters.skills, skillOptions, skills => update({ skills: skills as JobFilterValues["skills"] }))}
+      <label className="jb-check"><input type="checkbox" checked={filters.hideTracked} onChange={event => update({ hideTracked: event.currentTarget.checked })}/>Hide saved</label>
+      {(filtered || query) && <Button type="button" size="sm" variant="quiet" onClick={clear}>Clear filters</Button>}
+    </form>
+
+    <DiscoverySources profileId={profileId} setup={options.setup} adzunaConfigured={options.adzunaConfigured} empty={setupView} onSynced={reloadListings}/>
+    {notice && <p className="pl-notice" role="status">{notice}</p>}
+
+    {loading && !items.length ? <LoadingState label="Loading jobs"/> :
+      error && !items.length ? <ErrorState title="Couldn’t load jobs" description={error} onRetry={reloadListings}/> :
+      nothingYet ? null :
+      !items.length ? (narrowed || !options.season ? <EmptyState icon={<Search/>} title="No jobs match these filters" description="Try a broader type, season or match level."
+        action={<Button onClick={clear}>Clear filters</Button>}/> :
+        <EmptyState icon={<Search/>} title={`No ${options.season} jobs yet`} description="Shortlist keeps checking your sources and emails you when one is posted."
+          action={<Button onClick={() => update({ season: "" })}>Show every season</Button>}/>) :
+      <ul className="jb-list" aria-label="Jobs">{items.map(row => <JobRow key={row.listing.id} row={row} application={added.get(row.listing.id)}
+        saving={saving} save={() => void save(row)}/>)}</ul>}
+    {error && items.length > 0 && <p role="alert" className="pl-error">{error}</p>}
+    {cursor && <div className="jb-more"><Button variant="secondary" disabled={loading} onClick={() => { if (!loadingPage.current) void load(cursor); }}>{loading ? "Loading…" : "Show more jobs"}</Button></div>}
+  </div>;
+}
+
+function JobRow({ row, application, saving, save }: { row: MatchRow; application?: string; saving: string | null; save: () => void }) {
+  const { listing, match, origins } = row;
+  const sources = [...new Set(origins.map(origin => origin.provider))];
+  const why = match.reasons.map(plainReason).filter((reason): reason is string => !!reason);
+  const level = match.score >= 85 ? "great" : match.score >= 70 ? "good" : "low";
+  return <li className="jb-row">
+    <div className="jb-main">
+      <h2>{listing.url ? <a href={listing.url} target="_blank" rel="noreferrer">{listing.title}<ExternalLink aria-label="(opens in a new tab)"/></a> : listing.title}</h2>
+      <p className="jb-meta"><strong>{listing.company}</strong>{listing.location && <> · {listing.location}</>}{listing.remote && <> · Remote</>}
+        {" · "}{postedLabel(listing.postedAt ?? listing.firstSeenAt)}</p>
+      <details className="jb-why"><summary>Why this match</summary>
+        <ul>{why.map(reason => <li key={reason}>{reason}</li>)}</ul>
+        {match.fit.missing.length > 0 && <p>Skills you may be missing: {match.fit.missing.slice(0, 8).join(", ")}{match.fit.missing.length > 8 ? "…" : ""}</p>}
+        {sources.length > 0 && <p>Found on {sources.join(", ")}</p>}
+      </details>
+    </div>
+    <div className="jb-side">
+      <span className="jb-score" data-level={level}>{matchLabel(match.score)}</span>
+      {match.fit.total > 0 && <span className="jb-skills">{match.fit.met.length} of {match.fit.total} skills</span>}
+      {application ? <Link className="jb-saved" href={`/applications/${application}`}><Check aria-hidden="true"/>Saved</Link> :
+        <Button size="sm" variant="secondary" disabled={!!saving} onClick={save}><Bookmark aria-hidden="true"/>{saving === listing.id ? "Saving…" : "Save"}</Button>}
+    </div>
+  </li>;
 }

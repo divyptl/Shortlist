@@ -8,7 +8,7 @@ import { Experience, Opportunity, Profile, ProfileInput, type ProfileData } from
 import { defaultPreferences } from '@/shared/preferences';
 import { Button, Field } from '@/ui/primitives';
 import { CountryPicker } from './countries';
-import { ResumeSkills } from './resume-skills';
+import { seasonOptions } from '@/features/profile/options';
 import { timezoneCountry } from '@/shared/timezone-country';
 import styles from './editor.module.css';
 
@@ -53,6 +53,8 @@ function EditorForm({ profile, onSaved }: Props) {
   const [selected, setSelected] = useState<OpportunityType[]>(profile?.opportunities ?? []);
   const [countries, setCountries] = useState<string[]>(profile?.countries ?? []);
   const [skillsText, setSkillsText] = useState(profile?.skills.join('\n') ?? '');
+  const [season, setSeason] = useState(profile?.season ? `${profile.season.term}-${profile.season.year}` : '');
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
   useEffect(() => {
     if (!profile) {
       const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -96,8 +98,9 @@ function EditorForm({ profile, onSaved }: Props) {
     const graduationYear = optionalNumber(text(data, 'graduationYear'));
     const start = text(data, 'start');
     const end = text(data, 'end');
+    const [term, year] = season.split('-');
     const input = ProfileInput.safeParse({
-      ...lists, name, countries, opportunities: selected, experience: data.getAll('experience'),
+      ...lists, name, season: term && year ? { term, year: Number(year) } : null, countries, opportunities: selected, experience: data.getAll('experience'),
       skills: String(data.get('skills') ?? '').split(/\r?\n/).map(skill => skill.trim()).filter(Boolean), graduationYear,
       remoteOnly: data.has('remoteOnly'),
       minimumPay: amount === null ? null : { amount, currency: text(data, 'currency').toUpperCase(), period: text(data, 'period') },
@@ -157,6 +160,11 @@ function EditorForm({ profile, onSaved }: Props) {
       try {
         await api<unknown>('/api/sources/defaults', { method: 'POST', body: JSON.stringify({ profileId: saved.id }) });
       } catch { /* Discovery explains how to add sources. */ }
+      if (resumeFile) {
+        const form = new FormData(); form.append('file', resumeFile);
+        try { await api<unknown>(`/api/profiles/${encodeURIComponent(saved.id)}/resume`, { method: 'POST', body: form }); }
+        catch { /* The resume can be uploaded again from Resume & alerts. */ }
+      }
       router.replace('/discovery?setup=1');
       router.refresh();
     }
@@ -178,6 +186,10 @@ function EditorForm({ profile, onSaved }: Props) {
             }} />{opportunityLabels[type]}</label>
           ))}
         </div>
+        <Field label="Which season?" hint="Optional. Postings for other seasons or years rank lower, such as a Summer 2026 role when you want Summer 2027.">
+          <select value={season} onChange={event => setSeason(event.target.value)}>
+            <option value="">Any season</option>{seasonOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></Field>
         <Field label="Profile name"><input required maxLength={240} value={name} onChange={event => setCustomName(event.target.value)} /></Field>
       </fieldset>
       <fieldset className={styles.panel} hidden={step !== 1} disabled={busy}>
@@ -189,7 +201,9 @@ function EditorForm({ profile, onSaved }: Props) {
           <Field label="Skills" hint="Enter one per line. Use skill names such as Python, React, or SQL."><textarea name="skills" rows={4} value={skillsText} onChange={event => setSkillsText(event.target.value)} /></Field>
           <Field label="Expected graduation year" hint="Optional. Leave blank if this does not apply."><input name="graduationYear" type="number" min="1900" max="2200" step="1" defaultValue={profile?.graduationYear ?? ''} /></Field>
         </div>
-        <ResumeSkills skills={skillsText.split(/\r?\n/).map(skill => skill.trim()).filter(Boolean)} onChange={skills => setSkillsText(skills.join('\n'))}/>
+        {!profile && <Field label="Resume" hint="Optional. PDF, Word (.docx) or text. Shortlist keeps only the skills it finds and discards the file.">
+          <input type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+            onChange={event => setResumeFile(event.currentTarget.files?.[0] ?? null)} /></Field>}
         <CountryPicker values={countries} onChange={setCountries}/>
         <label><input name="remoteOnly" type="checkbox" defaultChecked={profile?.remoteOnly} />Remote opportunities only</label>
         <fieldset><legend>Experience levels</legend><div className={styles.options}>

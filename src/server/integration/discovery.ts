@@ -4,6 +4,7 @@ import type { DiscoveryDefaults, Provider, SourceConfig } from "../../contracts/
 import { getDb, orm } from "../../db/client";
 import { sources } from "../../db/schema";
 import { createSource, getProfile, listSources, sourceKey } from "../data/profiles";
+import { filterStarters, profileRegions } from "../../features/settings/boards";
 
 type Config = z.infer<typeof SourceConfig>;
 type Profile = ReturnType<typeof getProfile>;
@@ -18,7 +19,7 @@ const typeQuery: Record<Profile["opportunities"][number], string> = {
   internship: "intern", "co-op": "co-op", research: "research", "part-time": "part time", "full-time": "graduate", freelance: "freelance",
 };
 
-/** The no-configuration sources that fit a profile. Adzuna also needs operator credentials. */
+/** The no-configuration feeds and starter company boards that fit a profile. Adzuna also needs operator credentials. */
 export function discoveryDefaults(profile: Profile, env: Env = process.env) {
   const configs: Config[] = [{ provider: "remotive" }];
   const skipped: Skip[] = [];
@@ -34,6 +35,8 @@ export function discoveryDefaults(profile: Profile, env: Env = process.env) {
     const query = (profile.roles[0] ?? profile.keywords[0] ?? typeQuery[profile.opportunities[0]!]).slice(0, 240);
     configs.push({ provider: "adzuna", country, query });
   }
+  // Company boards that fit the profile's opportunity types and regions, so discovery starts with real employers.
+  for (const starter of filterStarters(profile.opportunities, profileRegions(profile.countries, profile.remoteOnly))) configs.push(starter.board);
   return { configs, skipped };
 }
 

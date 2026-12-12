@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { SourceSettings } from "./sources";
-import { MailSettings } from "./mail";
 import { CaptureSettings } from "./capture";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,7 +9,6 @@ import { ArrowDownToLine, CalendarDays, Check, Copy, KeyRound, Plus, Upload } fr
 import { ProfileData, ImportPreview as ImportPreviewSchema } from "../../contracts/types";
 import { Button, Field, LabeledSelect } from "../../ui/primitives";
 import { api } from "@/client/api";
-import { ProfileEditor } from "@/features/onboarding";
 import "./settings.module.css";
 
 type RotateResult = { url: string };
@@ -18,7 +16,7 @@ type ImportPreviewData = typeof ImportPreviewSchema._output;
 
 export function Settings({ profile }: { profile: ProfileData }) {
   const router = useRouter();
-  const [currentProfile, setCurrentProfile] = React.useState(profile);
+  const currentProfile = profile;
   const [notice, setNotice] = React.useState("");
   const [feedUrl, setFeedUrl] = React.useState("");
   const [feedPending, setFeedPending] = React.useState(false);
@@ -65,19 +63,14 @@ export function Settings({ profile }: { profile: ProfileData }) {
   return (
     <div className="settings-page">
       <header className="settings-heading">
-        <div><p>Manage {currentProfile.name}, connected job feeds, notifications, and your data.</p></div>
-        <Link className="settings-link" href="/onboarding"><Plus aria-hidden="true" /> Create profile</Link>
+        <div><p>Where Shortlist looks for jobs, plus tools and your data. Your resume, search and email alerts are in <Link href="/profile">Resume &amp; alerts</Link>.</p></div>
+        <Link className="settings-link" href="/onboarding"><Plus aria-hidden="true" /> New search profile</Link>
       </header>
-
-      <section className="settings-section" aria-labelledby="profile-settings-title">
-        <div className="settings-section-heading"><div><h3 id="profile-settings-title">Search profile</h3><p>Update the roles, locations, and preferences that shape matching and reminders.</p></div></div>
-        <div className="settings-panel"><ProfileEditor profile={currentProfile} onSaved={(saved) => { setCurrentProfile(saved); router.refresh(); }} /></div>
-      </section>
 
       <SourceSettings profile={currentProfile} notify={setNotice} />
 
-      <MailSettings profile={currentProfile} />
-
+      <details className="settings-more">
+        <summary>Browser extension, calendar, import and export, sign out</summary>
       <CaptureSettings notify={setNotice} />
 
       <section className="settings-section" aria-labelledby="calendar-settings-title">
@@ -99,6 +92,7 @@ export function Settings({ profile }: { profile: ProfileData }) {
         <div className="settings-section-heading"><div><h3 id="security-settings-title">Access</h3><p>End this local session on the current device.</p></div></div>
         <div className="settings-panel settings-action-row"><div className="settings-action-icon"><KeyRound aria-hidden="true" /></div><div className="settings-action-copy"><strong>Sign out</strong><span>You’ll need the workspace password to sign back in.</span></div><Button variant="danger" onClick={() => void logout()} disabled={logoutPending}>{logoutPending ? "Signing out…" : "Sign out"}</Button></div>
       </section>
+      </details>
       {notice && <p className="settings-toast" role="status"><Check aria-hidden="true" />{notice}</p>}
     </div>
   );

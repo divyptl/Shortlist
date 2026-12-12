@@ -7,7 +7,9 @@ import { getDb } from "../../db/client";
 import { addEvent, applicationDetail, createApplication, editApplication, listApplications, moveApplication } from "./applications";
 import { createListing, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
-import { getWorkspace, saveProfile } from "./profiles";
+import { createSource, deleteSource, getProfile, getWorkspace, listSources, saveProfile, setResume } from "./profiles";
+import { listings, origins } from "../../db/schema";
+import { orm } from "../../db/client";
 
 const dir = mkdtempSync(join(tmpdir(), "shortlist-data-"));
 const settings = {
@@ -89,5 +91,59 @@ describe("workspace persistence", () => {
     const application = createApplication({ profileId: profile.id, listing: requiredListing.id });
     expect(applicationDetail(application.id).match?.fit).toEqual({ met: ["React", "TypeScript"], missing: [], total: 2 });
     expect(listMatches(profile.id, null, 20, true).data.some(row => row.listing.id === noRequirements.id)).toBe(false);
+  });
+
+  it("filters discovery by text, type, season and skills, and counts the total", () => {
+    const profile = saveProfile({ ...settings, name: "Season", season: { term: "summer", year: 2027 }, skills: ["Python"] });
+    const summer = createListing({ ...vacancy, url: null, company: "Acme Rockets", title: "Software Intern (Summer 2027)", requirements: ["Python", "Go"] });
+    const old = createListing({ ...vacancy, url: null, company: "Acme Rockets", title: "Software Intern (Summer 2026)", requirements: ["Rust"] });
+    const fullTime = createListing({ ...vacancy, url: null, company: "Other Co", title: "Staff Engineer", opportunity: "full-time" });
+    const ids = (filters: Parameters<typeof listMatches>[3]) => listMatches(profile.id, null, 50, filters).data.map(row => row.listing.id);
+    expect(ids({ q: "acme" })).toEqual(expect.arrayContaining([summer.id, old.id]));
+    expect(ids({ q: "acme" })).not.toContain(fullTime.id);
+    expect(ids({ type: "internship" })).not.toContain(fullTime.id);
+    expect(ids({ season: "profile" })).toEqual([summer.id]);
+    expect(ids({ skills: "most" })).toContain(summer.id);
+    expect(ids({ skills: "most" })).not.toContain(old.id);
+    expect(listMatches(profile.id, null, 1, { q: "acme" }).total).toBe(2);
+    const reasons = listMatches(profile.id, null, 50, { season: "profile" }).data[0]!.match.reasons;
+    expect(reasons).toContain("season: matched Summer 2027");
+    expect(reasons).toContain("resume skills: 1 of 2 matched");
+    createApplication({ profileId: profile.id, listing: summer.id });
+    expect(ids({ hideTracked: true })).not.toContain(summer.id);
+  });
+
+  it("keeps an uploaded resume when the profile is edited, and counts its skills", () => {
+    const profile = saveProfile({ ...settings, name: "Resume" });
+    setResume(profile.id, { fileName: "cv.pdf", uploadedAt: "2026-12-12T00:00:00.000Z", skills: ["TypeScript"] });
+    const { id: _id, createdAt: _created, resume: _resume, ...input } = getProfile(profile.id);
+    void _id; void _created; void _resume;
+    // The HTTP layer fills a missing resume with null; an edit must still keep the uploaded one.
+    expect(saveProfile({ ...input, resume: null, name: "Renamed" }, profile.id).resume?.fileName).toBe("cv.pdf");
+    const listing = createListing({ ...vacancy, url: null, title: "TS role", requirements: ["TypeScript"] });
+    expect(listMatches(profile.id, null, 100).data.find(row => row.listing.id === listing.id)?.match.fit.met).toEqual(["TypeScript"]);
+    expect(setResume(profile.id, null).resume).toBeNull();
+  });
+
+  it("removes a source with listings only it found, and keeps tracked or shared listings", () => {
+    const profile = saveProfile({ ...settings, name: "Sources" });
+    const source = createSource({ provider: "greenhouse", slug: "removable" });
+    const other = createSource({ provider: "ashby", slug: "keeper" });
+    const only = createListing({ ...vacancy, url: "https://example.org/only" });
+    const shared = createListing({ ...vacancy, url: "https://example.org/shared" });
+    const tracked = createListing({ ...vacancy, url: "https://example.org/tracked" });
+    orm().insert(origins).values([
+      { sourceId: source.id, externalId: "1", listingId: only.id, url: "https://example.org/only" },
+      { sourceId: source.id, externalId: "2", listingId: shared.id, url: "https://example.org/shared" },
+      { sourceId: other.id, externalId: "2", listingId: shared.id, url: "https://example.org/shared" },
+      { sourceId: source.id, externalId: "3", listingId: tracked.id, url: "https://example.org/tracked" },
+    ]).run();
+    createApplication({ profileId: profile.id, listing: tracked.id });
+    deleteSource(source.id);
+    expect(listSources().map(s => s.id)).not.toContain(source.id);
+    const left = orm().select({ id: listings.id }).from(listings).all().map(row => row.id);
+    expect(left).not.toContain(only.id);
+    expect(left).toEqual(expect.arrayContaining([shared.id, tracked.id]));
+    expect(() => deleteSource(source.id)).toThrow();
   });
 });

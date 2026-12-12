@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Eye, Plus, RefreshCw } from "lucide-react";
+import { Check, Eye, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Opportunity, type ProfileData, type SourceConfig, type SourceStatus } from "../../contracts/types";
 import { Button, Field, LabeledSelect } from "../../ui/primitives";
 import { api, ApiFailure } from "@/client/api";
@@ -108,6 +108,27 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
     finally { setWorking(null); await refresh(); }
   }
 
+  async function remove(source: SourceStatusData) {
+    if (!window.confirm(`Remove ${sourceLabel(source)}? Jobs only this source found are removed too. Saved applications stay.`)) return;
+    setWorking(source.id); setError("");
+    try { await api<unknown>(`/api/sources/${source.id}`, { method: "DELETE" }); notify(`${sourceLabel(source)} removed.`); await refresh(); }
+    catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); }
+  }
+
+  async function addAll(boards: BoardConfig[]) {
+    const fresh = boards.filter(board => !configured.has(boardKey(board)));
+    setWorking("starters"); setError("");
+    let added = 0;
+    for (const board of fresh) {
+      try { await api<SourceStatusData>("/api/sources", { method: "POST", body: JSON.stringify(board) }); added++; }
+      catch (cause) { if (!(cause instanceof ApiFailure && cause.status === 409)) setError(message(cause)); }
+    }
+    setWorking(null);
+    notify(`Added ${added} company ${added === 1 ? "board" : "boards"}. Shortlist checks them for new jobs every hour.`);
+    await refresh();
+  }
+
   function editBulk(value: string) { setBulk(value); setPreview(null); setBulkResults({}); }
   const showPreview = () => { setPreview(parseBulk(bulk, bulkProvider, bulkRegion, boardConfigs(sources))); setBulkResults({}); };
   const toAdd = preview?.filter((row): row is Extract<BulkRow, { config: BoardConfig }> => row.status === "new") ?? [];
@@ -137,17 +158,18 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
   }
 
   return <section className="settings-section" aria-labelledby="source-settings-title">
-    <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>Sources are shared by all profiles. Adding one turns on scheduled sync.</p></div>
+    <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>The company boards and job feeds Shortlist checks for new postings. Shared by all profiles; each is checked automatically.</p></div>
       <Button variant="quiet" size="sm" onClick={() => void refresh()} aria-label="Refresh source status"><RefreshCw aria-hidden="true" /></Button></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
     <div className="settings-panel">
       {loading && !sources.length ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 ? <p className="settings-muted">No sources configured. Add a company board or public feed below.</p> : (
         <ul className="settings-source-list">
           {sources.map(source => <li key={source.id} className="settings-source-row">
-            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last successful sync ${formatDate(source.lastSuccessAt)}` : "Not synced yet"}{source.nextPollAt ? ` · Next poll ${formatDate(source.nextPollAt)}` : ""}</span>{source.lastError && <span className="settings-error-text">{source.lastError}</span>}</div>
+            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last checked ${formatDate(source.lastSuccessAt)}` : "Not checked yet"}</span>{source.lastError && <span className="settings-error-text">{source.lastError}</span>}</div>
             <div className="settings-source-actions"><span className={`settings-status${source.enabled ? " is-enabled" : ""}`}>{source.enabled ? "Enabled" : "Paused"}</span>
               <Button size="sm" variant="quiet" disabled={!source.enabled || working !== null} onClick={() => void sync(source)}><RefreshCw aria-hidden="true" /> {working === source.id ? "Syncing…" : "Sync"}</Button>
-              <Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void toggle(source)}>{source.enabled ? "Pause" : "Enable"}</Button></div>
+              <Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void toggle(source)}>{source.enabled ? "Pause" : "Enable"}</Button>
+              <Button size="sm" variant="quiet" disabled={working !== null} aria-label={`Remove ${sourceLabel(source)}`} onClick={() => void remove(source)}><Trash2 aria-hidden="true" /></Button></div>
           </li>)}
         </ul>
       )}
@@ -197,7 +219,7 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
 
       <div className="settings-starters">
         <h4>Starter boards</h4>
-        <p className="settings-muted">Public company boards checked on 12 December 2026. Choose boards to add them to the list above, then preview.</p>
+        <p className="settings-muted">Public company boards checked on 12 December 2026. Add them all at once, or pick boards to add to the list above.</p>
         <div className="settings-bulk-options">
           <LabeledSelect label="Opportunity type" value={starterType} onValueChange={setStarterType}
             options={[{ value: "profile", label: "This profile’s types" }, { value: "all", label: "All types" }, ...Opportunity.options.map(value => ({ value, label: typeLabels[value] }))]} />
@@ -211,7 +233,8 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
                 {done || queued ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}{starter.name}<span className="settings-muted"> · {providerLabel(starter.board.provider)}{done ? " · Added" : queued ? " · Listed" : ""}</span>
               </Button></li>; })}
           </ul>
-          <Button variant="quiet" size="sm" onClick={() => addStarters(shown.map(starter => starter.board))}>List all {shown.length} shown</Button>
+          <Button size="sm" variant="primary" disabled={working !== null || shown.every(starter => configured.has(boardKey(starter.board)))}
+            onClick={() => void addAll(shown.map(starter => starter.board))}><Plus aria-hidden="true" />{working === "starters" ? "Adding…" : `Add all ${shown.length} shown`}</Button>
         </> : <p className="settings-muted">No starter boards match. Choose All types or All regions.</p>}
       </div>
     </div>

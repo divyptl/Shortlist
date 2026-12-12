@@ -6,6 +6,7 @@ import { Stage } from "../src/contracts/types";
 test("onboard, track each stage and receive the test email", async ({page})=>{
   await page.goto("/");
   await page.getByLabel("Internship",{exact:true}).check();
+  await page.getByLabel("Which season?").selectOption("summer-2027");
   await page.getByRole("button",{name:"Continue",exact:true}).click();
   await page.getByLabel("Search countries").fill("India");
   await page.getByLabel("India",{exact:true}).check();
@@ -15,9 +16,11 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await page.getByLabel("Notification email").fill("research@example.test");
   await page.getByRole("button",{name:"Create profile",exact:true}).click();
   await expect(page).toHaveURL(/\/discovery$/);
-  await expect(page.getByText(/First sync finished/)).toBeVisible();
+  await expect(page.getByText("Done. All sources checked.")).toBeVisible({timeout:60000});
   await expect(page.getByRole("listitem").filter({hasText:"Remotive"})).toBeVisible();
-  await expect(page.getByRole("link",{name:"Open Job sources"})).toBeVisible();
+  // Company boards that list internships in India come with the profile.
+  await expect(page.getByRole("listitem").filter({hasText:"Greenhouse · groww"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Manage sources"})).toBeVisible();
   await page.goto("/pipeline");
   await page.keyboard.press("n");
   const dialog = page.getByRole("dialog");
@@ -42,19 +45,35 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
     await page.getByRole("option",{name:stage,exact:true}).click();
     await expect(page.getByText("Moved to "+stage+".",{exact:true})).toBeVisible();
   }
+  await page.goto("/profile");
+  await page.getByLabel("Resume file").setInputFiles({name:"resume.txt",mimeType:"text/plain",buffer:Buffer.from("Python, SQL and Docker projects.")});
+  await expect(page.getByText("Found 3 skills. Job matches now use them.")).toBeVisible();
+  await expect(page.getByRole("list",{name:"Skills from your resume"})).toContainText("Docker");
   await page.goto("/discovery");
-  const score = page.locator("article details summary").filter({hasText:"Fits your preferences"});
-  await score.click();
-  await expect(page.getByText("You meet 1 of 2 requirements",{exact:true})).toBeVisible();
-  await page.getByLabel("Fully meets requirements").check();
-  await expect(page.getByText("No fully matching skill sets",{exact:true})).toBeVisible();
+  await expect(page.getByLabel("Season")).toHaveValue("profile");
+  await expect(page.getByText("No Summer 2027 jobs yet",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Show every season"}).click();
+  await page.getByText("Why this match").first().click();
+  await expect(page.getByText("1 of 2 skills",{exact:true})).toBeVisible();
+  await page.getByLabel("Skills",{exact:true}).selectOption("all");
+  await expect(page.getByText("No jobs match these filters",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Clear filters"}).first().click();
+  await expect(page.getByRole("list",{name:"Jobs"})).toContainText("Python and Kubernetes intern");
   await page.goto("/settings");
   await page.getByLabel("Paste a careers URL").fill("https://jobs.eu.lever.co/example");
   await expect(page.getByLabel("Company site")).toHaveValue("example");
   await page.getByLabel("Boards, one per line").fill("jobs.ashbyhq.com/linear\nlever:palantir\nnot a board!");
   await page.getByRole("button",{name:"Preview",exact:true}).click();
   await expect(page.getByRole("table",{name:"Board preview"}).getByRole("row")).toHaveCount(4);
-  await expect(page.getByRole("button",{name:"Add 2 boards",exact:true})).toBeEnabled();
+  await page.getByRole("button",{name:"Add 2 boards",exact:true}).click();
+  await expect(page.locator(".settings-source-list").getByText("Ashby · linear",{exact:true})).toBeVisible();
+  page.once("dialog", dialog => void dialog.accept());
+  await page.getByRole("button",{name:"Remove Ashby · linear"}).click();
+  await expect(page.getByText("Ashby · linear removed.")).toBeVisible();
+  await expect(page.locator(".settings-source-list").getByText("Ashby · linear",{exact:true})).toHaveCount(0);
+  await page.goto("/profile");
+  await expect(page.getByLabel("Send alerts to")).toHaveValue("research@example.test");
+  await page.getByText("Email setup and test").click();
   await expect(page.getByLabel("Mail status")).toContainText("Ready");
   await page.getByRole("button",{name:"Send test",exact:true}).click();
   await expect(page.getByText("Accepted by 127.0.0.1 for research@example.test. Check inbox and spam.",{exact:true})).toBeVisible();
@@ -62,13 +81,13 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   const email=readFileSync("test-results/received.eml","utf8");
   for(const text of ["research@example.test","text/plain","text/html"]) expect(email).toContain(text);
   await page.goto("/");
-  await expect(page).toHaveURL(/\/today$/);
+  await expect(page).toHaveURL(/\/discovery$/);
   await page.goto("/dashboard");
   await page.getByRole("button",{name:"Set goal",exact:true}).click();
   await page.getByLabel("Applications per week").fill("3");
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await expect(page.getByRole("progressbar",{name:"Applications this week"})).toBeVisible();
-  for(const route of ["today","pipeline","discovery","dashboard","settings"]) {
+  for(const route of ["today","pipeline","discovery","profile","dashboard","settings"]) {
     await page.goto("/"+route);
     const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)})),route).toEqual([]);

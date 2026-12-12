@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { Id, Instant, ListingInput, type ListingData } from "../../contracts/types";
+import { Id, Instant, ListingInput, type ListingData, type ListingFilters } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
-import { listings, matches, origins, sources } from "../../db/schema";
+import { applications, listings, matches, origins, sources } from "../../db/schema";
 import { locationCountry } from "../../shared/countries";
 import { canonicalKey } from "../../sources";
 import { extractRequirements } from "../../sources/skill-taxonomy";
@@ -51,8 +51,36 @@ export function lookupListing(profileId: string, url: string) {
 
 const Cursor = z.tuple([z.int().min(0).max(100), Instant, Id]);
 
-export function listMatches(profileId: string, cursor: string | null, limit: number, fullyMeetsRequirements = false) {
+type Filters = z.infer<typeof ListingFilters> & { fullyMeetsRequirements?: boolean };
+
+/** SQL conditions for discovery filters, shared by the page query and the total count. */
+function filterConditions(profileId: string, filters: Filters) {
+  const conditions: Array<SQL | undefined> = [eq(matches.profileId, profileId), isNull(listings.closedAt)];
+  const q = filters.q?.trim().toLocaleLowerCase();
+  if (q) {
+    const like = "%" + q.replace(/[\\%_]/g, char => "\\" + char) + "%";
+    conditions.push(sql`(lower(${listings.title}) like ${like} escape '\\' or lower(${listings.company}) like ${like} escape '\\' or lower(coalesce(${listings.location}, '')) like ${like} escape '\\')`);
+  }
+  if (filters.type === "internship") conditions.push(sql`(${listings.opportunity} = 'internship' or lower(${listings.title}) like '%intern%')`);
+  else if (filters.type) conditions.push(eq(listings.opportunity, filters.type));
+  if (filters.season === "profile") conditions.push(sql`exists (select 1 from json_each(${matches.reasons}) where value like 'season: matched%')`);
+  if (filters.remote === "remote") conditions.push(eq(listings.remote, true));
+  if (filters.remote === "onsite") conditions.push(sql`coalesce(${listings.remote}, 0) = 0`);
+  if (filters.country) conditions.push(eq(listings.country, filters.country));
+  if (filters.postedWithinDays) conditions.push(gte(matches.sortAt, new Date(Date.now() - filters.postedWithinDays * 86_400_000).toISOString()));
+  if (filters.minScore) conditions.push(gte(matches.score, filters.minScore));
+  if (filters.skills === "all" || filters.fullyMeetsRequirements) {
+    conditions.push(sql`json_extract(${matches.fit}, '$.total') > 0 and json_array_length(${matches.fit}, '$.missing') = 0`);
+  } else if (filters.skills === "most") {
+    conditions.push(sql`json_extract(${matches.fit}, '$.total') > 0 and json_array_length(${matches.fit}, '$.met') * 2 >= json_extract(${matches.fit}, '$.total')`);
+  }
+  if (filters.hideTracked) conditions.push(sql`not exists (select 1 from ${applications} a where a.profile_id = ${profileId} and a.listing_id = ${listings.id})`);
+  return conditions;
+}
+
+export function listMatches(profileId: string, cursor: string | null, limit: number, filters: Filters | boolean = {}) {
   getProfile(profileId);
+  const options: Filters = typeof filters === "boolean" ? { fullyMeetsRequirements: filters } : filters;
   let after;
   if (cursor) {
     try {
@@ -61,11 +89,11 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
         and(eq(matches.score, score), eq(matches.sortAt, at), lt(matches.listingId, id)));
     } catch { throw new DataError("invalid_input", "Invalid listing cursor."); }
   }
-  const requirementFilter = fullyMeetsRequirements
-    ? sql`json_extract(${matches.fit}, '$.total') > 0 and json_array_length(${matches.fit}, '$.missing') = 0`
-    : undefined;
+  const conditions = filterConditions(profileId, options);
+  const total = orm().select({ count: sql<number>`count(*)` }).from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
+    .where(and(...conditions)).get()?.count ?? 0;
   const rows = orm().select().from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
-    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), after, requirementFilter)).orderBy(desc(matches.score), desc(matches.sortAt), desc(matches.listingId))
+    .where(and(...conditions, after)).orderBy(desc(matches.score), desc(matches.sortAt), desc(matches.listingId))
     .limit(limit + 1).all();
   const data = rows.slice(0, limit).map(({ listings: row, matches: { score, reasons, fit, matchedAt, sortAt } }) => {
     const attribution = orm().select({ origin: origins, config: sources.config }).from(origins)
@@ -76,5 +104,5 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
   });
   const last = data.at(-1);
   const nextCursor = last && rows.length > limit ? Buffer.from(JSON.stringify([last.match.score, last.match.sortAt, last.listing.id])).toString("base64url") : null;
-  return { data, nextCursor };
+  return { data, nextCursor, total };
 }

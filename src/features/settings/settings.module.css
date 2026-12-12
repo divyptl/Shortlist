@@ -75,3 +75,8 @@
   :global(.settings-action-row > button) { margin-left: auto; }
   :global(.settings-panel) { padding: var(--space-4); }
 }
+:global(.settings-more) { display: grid; gap: var(--space-6); padding-top: var(--space-4); border-top: var(--hairline) solid var(--line); }
+:global(.settings-more > summary) { cursor: pointer; width: fit-content; color: var(--secondary); }
+:global(.settings-more > summary:hover) { color: var(--text); }
+:global(.settings-more:not([open])) { gap: 0; }
+:global(.settings-heading a:not(.settings-link)) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

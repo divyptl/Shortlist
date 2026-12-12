@@ -33,11 +33,17 @@ export const Preferences = z.strictObject({
   notifyClosed: z.boolean().default(true),
 });
 export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
+/** The hiring season a search targets, such as Summer 2027. Postings that name another season or year rank lower. */
+export const Season = z.strictObject({ term: z.enum(["spring", "summer", "fall", "winter"]), year: z.int().min(2000).max(2200) });
+/** The uploaded resume. Only the file name and the skills found in it are kept; the file and its text are discarded. */
+export const Resume = z.strictObject({ fileName: label, uploadedAt: Instant, skills: labels });
 export const ProfileInput = z.strictObject({
   name: label, opportunities: z.array(Opportunity).min(1).max(6).refine(v => new Set(v).size === v.length),
   roles: labels, keywords: labels, locations: labels, countries: z.array(Country).max(countryCodes.length).refine(codes => new Set(codes).size === codes.length).default([]), remoteOnly: z.boolean(),
   experience: z.array(Experience).max(5), companies: labels, skills: labels.default([]), graduationYear: z.int().min(1900).max(2200).nullable().default(null), minimumPay: Money.nullable(),
   preferences: Preferences,
+  season: Season.nullable().default(null),
+  resume: Resume.nullable().default(null),
 });
 export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
 export const Workspace = z.strictObject({ activeProfileId: Id.nullable() });
@@ -71,6 +77,18 @@ const SourceRecord = SourcePatch.extend({ id: Id, config: SourceConfig });
 export const SourceStatus = SourceRecord.extend({
   nextPollAt: Instant, lastAttemptAt: Instant.nullable(), lastSuccessAt: Instant.nullable(),
   consecutiveFailures: count, backoffUntil: Instant.nullable(), lastError: z.string().nullable(),
+});
+/** Discovery filters. Every field is optional; an absent field does not filter. */
+export const ListingFilters = z.strictObject({
+  q: z.string().trim().max(240).optional(),
+  type: Opportunity.optional(),
+  season: z.enum(["profile", "any"]).optional(),
+  remote: z.enum(["remote", "onsite"]).optional(),
+  country: z.string().regex(/^[A-Z]{2}$/).optional(),
+  postedWithinDays: z.coerce.number().int().min(1).max(365).optional(),
+  minScore: z.coerce.number().int().min(0).max(100).optional(),
+  skills: z.enum(["most", "all"]).optional(),
+  hideTracked: z.enum(["true", "false"]).transform(value => value === "true").optional(),
 });
 const Origin = z.strictObject({ sourceId: Id, externalId: label, listingId: Id, url: WebUrl });
 export const ListingView = z.strictObject({

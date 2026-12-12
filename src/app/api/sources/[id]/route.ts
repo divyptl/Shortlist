@@ -1,2 +1,2 @@
 export const runtime = "nodejs";
-export { sourcePatch as PATCH } from "../../../../server/data/handlers";
+export { sourcePatch as PATCH, sourceDelete as DELETE } from "../../../../server/data/handlers";

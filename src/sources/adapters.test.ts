@@ -17,6 +17,17 @@ describe("provider adapters", () => {
     const [row] = await collect("greenhouse", {provider:"greenhouse",slug:"acme"}, fetch);
     expect(row).toMatchObject({externalId:"greenhouse:17", opportunity:"internship", remote:true, country:"US", requirements:["AWS","React","TypeScript"], description:"Build with React, TypeScript and AWS", postedAt:"2026-01-02T00:00:00.000Z"});
   });
+  it("shortens an over-long location and skips an invalid posting instead of failing the board", async () => {
+    const long = Array.from({ length: 40 }, (_, i) => "City " + i).join("; ");
+    const fetch = vi.fn(async () => response({ jobs: [
+      { id: 1, title: "Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/1", location: { name: long } },
+      { id: 2, title: "Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/2", updated_at: "2026-01-02T00:00:00Z", pay: null, opportunity: "astronaut" },
+    ] }));
+    const rows = await collect("greenhouse", { provider: "greenhouse", slug: "acme" }, fetch);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.location!.length).toBe(240);
+    expect(rows[0]!.location!.endsWith("…")).toBe(true);
+  });
   it("maps Lever commitment and follows bounded offset pagination", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));

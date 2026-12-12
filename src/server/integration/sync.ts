@@ -14,7 +14,11 @@ const minute = 60000;
 const interval = (config: Config) => (["lever", "ashby", "greenhouse"].includes(config.provider) ? 60 : 360) * minute;
 const iso = (ms: number) => new Date(ms).toISOString();
 
-function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string) {
+/**
+ * Stores one posting and scores it for every profile. With `alert`, a posting new to Shortlist that scores 70 or
+ * more is queued for email; a source's first sync passes false, so postings that were already open don't flood the inbox.
+ */
+function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string, alert: boolean) {
   const db = orm();
   const { externalId, ...content } = candidate;
   const key = canonicalKey(content);
@@ -36,7 +40,7 @@ function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: 
     const sortAt = content.postedAt ?? firstSeenAt;
     db.insert(matches).values({ ...match, profileId: profile.id, listingId: id, matchedAt: seenAt, sortAt })
       .onConflictDoUpdate({ target: [matches.profileId, matches.listingId], set: { ...match, sortAt } }).run();
-    if (!existing && match.score >= 70) enqueueListingMatch(getDb(), profile.id, id, seenAt);
+    if (alert && !existing && match.score >= 70) enqueueListingMatch(getDb(), profile.id, id, seenAt);
   }
 }
 
@@ -63,7 +67,7 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     for await (const candidate of getAdapter(config.provider).fetch(config, {
       fetch: fetcher, signal: AbortSignal.timeout(4 * minute), credentials, readMailbox: alerts,
     })) {
-      db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started))).immediate();
+      db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started), claim.lastSuccessAt !== null)).immediate();
       processed++;
     }
     orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null })
@@ -75,7 +79,7 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
     const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
     const resume = iso(Math.min(Date.now() + delay, Date.UTC(9999, 11, 31)));
-    const message = missingSetup(config, credentials, alerts) ?? "Source sync failed. Check the board or try again after cooldown.";
+    const message = missingSetup(config, credentials, alerts) ?? failureMessage(error);
     orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message })
       .where(eq(sources.id, id)).run();
     return failure("unavailable", message);
@@ -123,4 +127,14 @@ export async function syncDueSources() {
     AND (backoff_until IS NULL OR backoff_until <= ?) ORDER BY next_poll_at LIMIT 8`);
   const now = iso(Date.now());
   for (const source of due.all(now, now) as { id: string }[]) await syncSource(source.id);
+}
+
+/** A short, actionable reason for a failed sync. Provider details stay out of the message. */
+export function failureMessage(error: unknown) {
+  const text = error instanceof SourceError ? error.message : "";
+  if (/HTTP 404/.test(text)) return "This board wasn’t found. Check the board name, or remove this source.";
+  if (/HTTP 429/.test(text)) return "The provider asked Shortlist to slow down. It will retry automatically.";
+  if (/HTTP 5\d\d|aborted|timed? ?out/i.test(text)) return "The provider didn’t respond in time. It will retry automatically.";
+  if (/too large/.test(text)) return "This board returned more data than Shortlist accepts. Remove it or try again later.";
+  return "Sync failed. It will retry automatically; remove the source if it keeps failing.";
 }

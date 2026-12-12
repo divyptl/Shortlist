@@ -1,7 +1,8 @@
 import { locationCountry, structuredCountry } from "../shared/countries";
 import { Candidate, ListingInput, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
-import { canonicalSkill, extractRequirements } from "./skill-taxonomy";
+import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonomy";
 import { alertLinks } from "./email-alerts";
+import { seasonLabel, seasonMatch } from "./season";
 
 type Config = typeof SourceConfig._output;
 type ProfileData = typeof Profile._output;
@@ -13,7 +14,7 @@ const UA = "Shortlist/1.0 (+self-hosted opportunity discovery)";
 const MAX_PAGES = 10;
 const TIMEOUT_MS = 15_000;
 /** Largest provider response read into memory. Larger bodies fail the sync instead of exhausting memory. */
-export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+export const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const obj = (value: unknown): Obj => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Obj : {};
 const get = (value: unknown, key: string): unknown => obj(value)[key];
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
@@ -79,7 +80,18 @@ function normalize(input: Obj, provider: string, fallbackCompany: string, baseUr
   const country = [input.countryCode, input.country_code, input.country, get(rawLocation, "countryCode"),
     get(rawLocation, "country"), get(get(input.address, "postalAddress"), "addressCountry")]
     .map(structuredCountry).find(Boolean) ?? locationCountry(location);
-  return Candidate.parse({ country, externalId: `${provider}:${rawId}`, title, company, location, remote, opportunity: kind, experience: level, requirements: extractRequirements(`${title} ${description}`), description, url, pay: normalizedPay, postedAt });
+  const parsed = Candidate.safeParse(clipped({ country, externalId: `${provider}:${rawId}`, title, company, location, remote, opportunity: kind, experience: level, requirements: extractRequirements(`${title} ${description}`), description, url, pay: normalizedPay, postedAt }));
+  return parsed.success ? parsed.data : null;
+}
+const clip = (value: string | null) => value && value.length > 240 ? value.slice(0, 239).trimEnd() + "…" : value;
+/** Shortens over-long labels so one unusual posting fits the contract instead of failing its whole board. */
+function clipped<T extends { title: string; company: string; location: string | null; externalId: string }>(candidate: T): T {
+  return { ...candidate, title: clip(candidate.title)!, company: clip(candidate.company)!, location: clip(candidate.location), externalId: clip(candidate.externalId)! };
+}
+/** Yields a candidate that passes validation and skips one that doesn't, so a single bad posting never fails a sync. */
+function* emit(candidate: CandidateData) {
+  const parsed = Candidate.safeParse(clipped(candidate));
+  if (parsed.success) yield parsed.data;
 }
 
 async function request(context: Context, url: URL, headers: Record<string, string> = {}): Promise<unknown> {
@@ -136,7 +148,7 @@ const lever = adapter("lever", async function* (config, context) {
     for (const item of rows) {
       const row = obj(item); const categories = obj(row.categories);
       const candidate = normalize({ ...row, title: row.text, location: categories.location, country: row.country ?? categories.country }, "lever", value.slug, row.hostedUrl, row.createdAt ?? row.updatedAt);
-      if (candidate) { candidate.location = plain(categories.location) || null; candidate.opportunity = opportunity(categories.commitment); yield Candidate.parse(candidate); }
+      if (candidate) { candidate.location = plain(categories.location) || null; candidate.opportunity = opportunity(categories.commitment); yield* emit(candidate); }
     }
     if (rows.length < 100) break;
     offset += rows.length;
@@ -148,14 +160,14 @@ const ashby = adapter("ashby", async function* (config, context) {
   for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
     const row = obj(item); if (row.isListed === false) continue;
     const comp = obj(row.compensation); const candidate = normalize(row, "ashby", slug, row.jobUrl, row.publishedAt);
-    if (candidate) { candidate.pay = money(comp.minValue ?? comp.min, comp.maxValue ?? comp.max, comp.currencyCode ?? comp.currency, comp.interval ?? comp.period); yield Candidate.parse(candidate); }
+    if (candidate) { candidate.pay = money(comp.minValue ?? comp.min, comp.maxValue ?? comp.max, comp.currencyCode ?? comp.currency, comp.interval ?? comp.period); yield* emit(candidate); }
   }
 });
 const remotive = adapter("remotive", async function* (_config, context) {
   const result = obj(await request(context, new URL("https://remotive.com/api/remote-jobs")));
   for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
     const row = obj(item); const candidate = normalize(row, "remotive", text(row.company_name) || "Unknown company", row.url, row.publication_date, "year");
-    if (candidate) { candidate.remote = true; candidate.opportunity = opportunity(row.job_type); yield Candidate.parse(candidate); }
+    if (candidate) { candidate.remote = true; candidate.opportunity = opportunity(row.job_type); yield* emit(candidate); }
   }
 });
 const adzuna = adapter("adzuna", async function* (config, context) {
@@ -169,7 +181,7 @@ const adzuna = adapter("adzuna", async function* (config, context) {
     for (const item of rows) {
       const row = obj(item); const company = obj(row.company); const location = obj(row.location);
       const candidate = normalize(row, "adzuna", text(company.display_name) || "Unknown company", row.redirect_url, row.created, row.contract_time === "part_time" ? "hour" : "year");
-      if (candidate) { candidate.location = text(location.display_name) || null; candidate.country = value.country.toUpperCase(); candidate.pay = money(row.salary_min, row.salary_max, currency[value.country] ?? row.salary_currency, row.contract_time === "part_time" ? "hour" : "year"); yield Candidate.parse(candidate); }
+      if (candidate) { candidate.location = text(location.display_name) || null; candidate.country = value.country.toUpperCase(); candidate.pay = money(row.salary_min, row.salary_max, currency[value.country] ?? row.salary_currency, row.contract_time === "part_time" ? "hour" : "year"); yield* emit(candidate); }
     }
     if (rows.length < 50) break;
   }
@@ -197,7 +209,7 @@ const remoteok = adapter("remoteok", async function* (_config, context) {
     candidate.pay = money(typeof row.salary_min === "number" && row.salary_min > 0 ? row.salary_min : null, typeof row.salary_max === "number" && row.salary_max > 0 ? row.salary_max : null, "USD", "year");
     candidate.requirements = extractRequirements(`${candidate.title} ${tags.join(", ")} ${candidate.description}`);
     candidate.opportunity = opportunity(tags.join(" ")) ?? opportunity(candidate.title);
-    yield Candidate.parse(candidate);
+    yield* emit(candidate);
   }
 });
 // USAJOBS public data may be reused; OPM asks that USAJOBS be named as the source without implying endorsement.
@@ -226,7 +238,7 @@ const usajobs = adapter("usajobs", async function* (config, context) {
       candidate.opportunity = opportunity(schedule) ?? opportunity(candidate.title);
       const interval = period[text(pay.RateIntervalCode)];
       candidate.pay = interval ? money(Number(pay.MinimumRange) || null, Number(pay.MaximumRange) || null, "USD", interval) : null;
-      yield Candidate.parse(candidate);
+      yield* emit(candidate);
     }
     const pages = Number(get(result.UserArea, "NumberOfPages"));
     if (rows.length < 100 || (Number.isFinite(pages) && page >= pages)) break;
@@ -242,7 +254,7 @@ const emailAlerts = adapter("email-alerts", async function* (config, context) {
       if (seen.has(link.externalId)) continue;
       seen.add(link.externalId);
       const candidate = normalize({ title: link.title }, "email-alerts", link.company, link.url, link.postedAt);
-      if (candidate) { candidate.externalId = link.externalId; yield Candidate.parse(candidate); }
+      if (candidate) { candidate.externalId = link.externalId; yield* emit(candidate); }
     }
   }
 });
@@ -282,6 +294,14 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
     ["company", profile.companies.length ? 5 : 0, profile.companies.length ? phraseMatch(profile.companies, listing.company) : null],
     ["pay", profile.minimumPay ? 5 : 0, payMatch(profile.minimumPay, listing.pay)],
   ];
+  const profileSkills = new Set([...profile.skills, ...(profile.resume?.skills ?? [])].map(canonicalSkill));
+  const requirements = [...new Set(listing.requirements.map(canonicalSkill))].filter(skill => !softSkills.has(skill));
+  const met = requirements.filter(skill => profileSkills.has(skill));
+  const missing = requirements.filter(skill => !profileSkills.has(skill));
+  const season = profile.season ? seasonMatch(profile.season, listing.title, listing.description) : null;
+  if (profile.season) checks.push(["season", 20, season]);
+  // Skills from the profile and resume count once the posting names at least one recognized skill.
+  if (profileSkills.size) checks.push(["resume skills", 15, requirements.length ? met.length * 2 >= requirements.length : null]);
   const active = checks.filter(([, weight]) => weight > 0); const total = active.reduce((sum, [, weight]) => sum + weight, 0);
   let earned = 0; let capped = outsideCountry || (profile.remoteOnly && listing.remote === false); const reasons: string[] = [];
   if (hasCountries) {
@@ -292,13 +312,18 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
   for (const [name, weight, match] of active) {
     if (match === null) { earned += weight / 2; reasons.push(`${name}: unknown; half credit`); }
     else if (match) { earned += weight; reasons.push(`${name}: matched`); }
-    else { reasons.push(`${name}: no match`); if (name === "opportunity type" || (name === "location or remote" && profile.remoteOnly && listing.remote === false) || name === "pay") capped = true; }
+    else { reasons.push(`${name}: no match`); if (name === "opportunity type" || (name === "location or remote" && profile.remoteOnly && listing.remote === false) || name === "pay" || name === "season") capped = true; }
+  }
+  if (profile.season) {
+    const index = reasons.findIndex(reason => reason.startsWith("season: "));
+    const label = seasonLabel(profile.season);
+    reasons[index] = season === true ? `season: matched ${label}` : season === false ? `season: not ${label}; score capped at 49` : `season: ${label} not stated; half credit`;
+  }
+  if (profileSkills.size && requirements.length) {
+    const index = reasons.findIndex(reason => reason.startsWith("resume skills: "));
+    reasons[index] = `resume skills: ${met.length} of ${requirements.length} matched`;
   }
   let score = total ? Math.round(earned / total * 100) : 0; if (capped) score = Math.min(score, 49);
-  const profileSkills = new Set(profile.skills.map(canonicalSkill));
-  const requirements = [...new Set(listing.requirements.map(canonicalSkill))];
-  const met = requirements.filter(skill => profileSkills.has(skill));
-  const missing = requirements.filter(skill => !profileSkills.has(skill));
   const fit = { met, missing, total: requirements.length };
   return { score, reasons, fit };
 }

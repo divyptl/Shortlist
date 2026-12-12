@@ -19,7 +19,7 @@ describe("tracker contracts", () => {
   });
   it("creates valid defaults for the supplied time zone", () => {
     expect(defaultPreferences("Asia/Kolkata")).toEqual({ timezone: "Asia/Kolkata", email: null,
-      frequency: "daily", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true });
+      frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true });
     expect(() => defaultPreferences("Invalid/Zone")).toThrow();
   });
   it("starts a saved application and permits each pipeline destination", () => {

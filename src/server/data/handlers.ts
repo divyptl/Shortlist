@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AddApplication, EditApplication, EventInput, Id, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
+import { AddApplication, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
 import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
@@ -10,7 +10,8 @@ import { failure } from "../integration/http";
 import { createListing, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
 import { findDuplicates, markFollowedUp, todayFor } from "./today";
-import { createSource, enableSource, setWeeklyGoal, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
+import { uploadResume } from "../integration/resume";
+import { createSource, deleteSource, enableSource, setResume, setWeeklyGoal, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
 
 const ProfileRef = z.strictObject({ profileId: Id });
 export const profilesGet = endpoint(() => data(listProfiles()));
@@ -28,14 +29,21 @@ export const sourcesPost = endpoint(async req => {
   return data(createSource(config), 201);
 });
 export const sourcePatch = endpoint(async (req, { id }) => data(enableSource(Id.parse(id), (await parse(SourcePatch, req)).enabled)));
+export const sourceDelete = endpoint((_, { id }) => {
+  deleteSource(Id.parse(id));
+  return new Response(null, { status: 204 });
+});
+export const resumePost = endpoint((req, { id }) => uploadResume(req, Id.parse(id)));
+export const resumeDelete = endpoint((_, { id }) => data(setResume(Id.parse(id), null)));
 export const sourceDefaults = endpoint(async req => data(enableDiscoveryDefaults((await parse(ProfileRef, req)).profileId)));
 export const sourceSync = endpoint((_, { id }) => syncSource(Id.parse(id)));
 export const listingsGet = endpoint((_, __, query) => {
   const profileId = Id.parse(query.get("profileId"));
   if (query.has("url")) return data(lookupListing(profileId, WebUrl.parse(query.get("url"))));
   const limit = z.coerce.number().int().min(1).max(200).parse(query.get("limit") ?? 50);
-  const fullyMeetsRequirements = query.get("fullyMeetsRequirements") === "true";
-  return Response.json(listMatches(profileId, query.get("cursor"), limit, fullyMeetsRequirements));
+  const filters = ListingFilters.parse(Object.fromEntries(["q", "type", "season", "remote", "country", "postedWithinDays", "minScore", "skills", "hideTracked"]
+    .flatMap(key => query.get(key) ? [[key, query.get(key)]] : [])));
+  return Response.json(listMatches(profileId, query.get("cursor"), limit, { ...filters, fullyMeetsRequirements: query.get("fullyMeetsRequirements") === "true" }));
 });
 export const listingsPost = endpoint(async req => data(createListing(await parse(ListingInput, req)), 201));
 export const appsGet = endpoint((_, __, q) => data(listApplications(Id.parse(q.get("profileId")))));

@@ -4,7 +4,7 @@ export function defaultPreferences(timeZone: string) {
   return Preferences.parse({
     timezone: timeZone,
     email: null,
-    frequency: "daily",
+    frequency: "instant",
     quietHours: null,
     ghostAfterDays: 30,
     followUpDays: 14,
