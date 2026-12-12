@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { AddApplication, EditApplication, EventInput, Id, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
-import { calendarFeed, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
+import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
+import { capturePage, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
+import { alertImportStatus } from "../../notifications";
+import { failure } from "../integration/http";
 import { createListing, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
 import { createSource, enableSource, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
@@ -16,8 +19,15 @@ export const profilePut = endpoint(async (req, { id }) => data(saveProfile(await
 export const workspaceGet = endpoint(() => data(getWorkspace()));
 export const activePut = endpoint(async req => data(selectProfile((await parse(ProfileRef, req)).profileId)));
 export const sourcesGet = endpoint(() => data(listSources()));
-export const sourcesPost = endpoint(async req => data(createSource(await parse(SourceConfig, req)), 201));
+export const sourcesPost = endpoint(async req => {
+  const config = await parse(SourceConfig, req);
+  if (config.provider === "email-alerts" && !alertImportStatus().enabled) {
+    return failure("conflict", "Email alert import is experimental and off. Set ALERT_IMPORT_ENABLED=true in .env and restart Shortlist.");
+  }
+  return data(createSource(config), 201);
+});
 export const sourcePatch = endpoint(async (req, { id }) => data(enableSource(Id.parse(id), (await parse(SourcePatch, req)).enabled)));
+export const sourceDefaults = endpoint(async req => data(enableDiscoveryDefaults((await parse(ProfileRef, req)).profileId)));
 export const sourceSync = endpoint((_, { id }) => syncSource(Id.parse(id)));
 export const listingsGet = endpoint((_, __, query) => {
   const profileId = Id.parse(query.get("profileId"));
@@ -40,9 +50,19 @@ export const eventDelete = endpoint((_, { id }) => {
 });
 export const metricsGet = endpoint((_, __, q) => data(dashboard(Id.parse(q.get("profileId")))));
 export const emailTest = endpoint(async req => testEmail((await parse(ProfileRef, req)).profileId));
+export const mailStatusGet = endpoint((_, __, q) => {
+  const profileId = Id.parse(q.get("profileId"));
+  getProfile(profileId);
+  return mailStatusFor(profileId);
+});
 export const calendarRotate = endpoint(() => rotateCalendar());
 export const calendarGet = endpoint((_, { token }) => calendarFeed(z.string().min(1).parse(token)), true);
 export const exportGet = endpoint(req => handleExport(req));
 export const importPost = endpoint(req => handleImport(req));
+export const captureTokenGet = endpoint(() => captureTokenStatus());
+export const captureTokenPost = endpoint(() => rotateCaptureToken());
+export const captureTokenDelete = endpoint(() => revokeCaptureToken());
+// Authenticated by the capture token instead of the session cookie, so the extension can call it from its own origin.
+export const capturePost = endpoint(req => capturePage(req), true);
 export const sessionPost = endpoint(req => session(req), true);
 export const sessionDelete = endpoint(req => session(req));

@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { Candidate, SourceError, type SourceConfig } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { listings, matches, origins, sources } from "../../db/schema";
-import { enqueueListingMatch } from "../../notifications";
+import { alertImportStatus, enqueueListingMatch, mailboxReader } from "../../notifications";
 import { listProfiles } from "../data/profiles";
 import { canonicalKey, getAdapter, scoreListing } from "../../sources";
 import { failure, rateLimited } from "./http";
@@ -56,12 +56,12 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
   if (claim instanceof Response) return claim;
 
   const { config } = claim;
-  const { ADZUNA_APP_ID: appId, ADZUNA_APP_KEY: appKey } = process.env;
-  const credentials = config.provider === "adzuna" && appId && appKey ? { appId, appKey } : undefined;
+  const credentials = sourceCredentials(config);
+  const alerts = config.provider === "email-alerts" && alertImportStatus().ready ? mailboxReader() : undefined;
   let processed = 0;
   try {
     for await (const candidate of getAdapter(config.provider).fetch(config, {
-      fetch: fetcher, signal: AbortSignal.timeout(4 * minute), credentials,
+      fetch: fetcher, signal: AbortSignal.timeout(4 * minute), credentials, readMailbox: alerts,
     })) {
       db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started))).immediate();
       processed++;
@@ -74,11 +74,30 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
     const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
     const resume = iso(Math.min(Date.now() + delay, Date.UTC(9999, 11, 31)));
-    const message = credentials || config.provider !== "adzuna" ? "Source sync failed. Check the board or try again after cooldown." : "Configure Adzuna credentials to sync this source.";
+    const message = missingSetup(config, credentials, alerts) ?? "Source sync failed. Check the board or try again after cooldown.";
     orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message })
       .where(eq(sources.id, id)).run();
     return failure("unavailable", message);
   }
+}
+
+/** Provider keys come only from the environment; they are never stored with a source. */
+function sourceCredentials(config: Config) {
+  const env = process.env;
+  if (config.provider === "adzuna" && env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY) return { appId: env.ADZUNA_APP_ID, appKey: env.ADZUNA_APP_KEY };
+  if (config.provider === "usajobs" && env.USAJOBS_EMAIL && env.USAJOBS_API_KEY) return { appId: env.USAJOBS_EMAIL, appKey: env.USAJOBS_API_KEY };
+  return undefined;
+}
+
+function missingSetup(config: Config, credentials: unknown, alerts: unknown): string | null {
+  if (config.provider === "adzuna" && !credentials) return "Configure Adzuna credentials to sync this source.";
+  if (config.provider === "usajobs" && !credentials) return "Set USAJOBS_EMAIL and USAJOBS_API_KEY in .env and restart to sync USAJOBS.";
+  if (config.provider === "email-alerts" && !alerts) {
+    const status = alertImportStatus();
+    return status.enabled ? `Email alert import needs ${status.missing.join(", ")} in .env.` : "Email alert import is off. Set ALERT_IMPORT_ENABLED=true in .env and restart.";
+  }
+  if (config.provider === "email-alerts") return "Could not read the mailbox. Check the label name and the mail app password.";
+  return null;
 }
 
 export async function syncDueSources() {

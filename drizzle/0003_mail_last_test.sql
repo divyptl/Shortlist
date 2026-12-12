@@ -1,0 +1,1 @@
+ALTER TABLE `workspace` ADD `mail_last_test` text;

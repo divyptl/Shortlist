@@ -6,9 +6,11 @@ import { api, apiPage } from "@/client/api";
 import type { ApplicationData } from "../../contracts/types";
 import { Button, EmptyState, ErrorState, LoadingState } from "../../ui/primitives";
 import { errorMessage, type MatchRow, type Row } from "./model";
+import { DiscoverySources } from "./sync";
 
-export function Discovery({ profileId, tracked, onSave, text, reset }: {
-  profileId: string; tracked: Row[]; onSave: () => void; text: string; reset: () => void;
+export type DiscoveryOptions = { setup: boolean; adzunaConfigured: boolean };
+export function Discovery({ profileId, tracked, onSave, text, reset, options }: {
+  profileId: string; tracked: Row[]; onSave: () => void; text: string; reset: () => void; options: DiscoveryOptions;
 }) {
   const [items, setItems] = useState<MatchRow[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -41,30 +43,31 @@ export function Discovery({ profileId, tracked, onSave, text, reset }: {
       setNotice("Saved " + row.listing.title + " to the pipeline."); onSave();
     } catch (e) { setNotice(errorMessage(e)); onSave(); } finally { setSaving(null); }
   }
-  if (loading && !items.length) return <LoadingState label="Loading matches"/>;
-  if (error && !items.length) return <ErrorState title="Couldn’t load discovery" description={error} onRetry={() => setReload(i => i + 1)}/>;
-  return <><span className="ui-sr-only" role="status">{notice}</span>
+  const reloadListings = useCallback(() => setReload(i => i + 1), []);
+  const noListings = !loading && !error && !items.length && !fullyMeetsRequirements;
+  const sourcesPanel = <DiscoverySources setup={options.setup} adzunaConfigured={options.adzunaConfigured} empty={noListings} onSynced={reloadListings}/>;
+  if (loading && !items.length) return <>{sourcesPanel}<LoadingState label="Loading matches"/></>;
+  if (error && !items.length) return <>{sourcesPanel}<ErrorState title="Couldn’t load discovery" description={error} onRetry={reloadListings}/></>;
+  return <>{sourcesPanel}<span className="ui-sr-only" role="status">{notice}</span>
     {notice && <p className="pl-notice">{notice}</p>}
     <label className="pl-fit-filter"><input type="checkbox" checked={fullyMeetsRequirements} onChange={event => { setItems([]); setCursor(null); setFullyMeetsRequirements(event.currentTarget.checked); }} />Fully meets requirements</label>
-    {visible.length ? <div className="pl-discovery">{visible.map(({ listing, match, origins }) => {
+    {noListings ? null : visible.length ? <div className="pl-discovery">{visible.map(({ listing, match, origins }) => {
       const app = added.get(listing.id), days = Math.max(0, Math.floor((Date.now() - Date.parse(listing.postedAt ?? listing.firstSeenAt)) / 86_400_000));
       return <article key={listing.id}><div className="pl-discovery-main"><span className="pl-initial" aria-hidden="true">{listing.company[0]}</span>
         <div><span className="pl-company">{listing.company}</span><h2>{listing.url ? <a href={listing.url} target="_blank" rel="noreferrer">{listing.title}<ExternalLink/></a> : listing.title}</h2>
         <p className="pl-meta">{listing.location && <><MapPin/>{listing.location} · </>}{days === 0 ? "Today" : `${days}d ago`}</p>
         <div className="pl-origins">{origins.length ? origins.map(origin => <a key={origin.sourceId + origin.externalId} href={origin.url} target="_blank" rel="noreferrer">{origin.provider}</a>) : "Manual listing"}</div></div></div>
-        <details className="pl-score"><summary>Fits your preferences · {match.score}%</summary>{match.reasons.length ? <ul>{match.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul> : <p>No matching preferences.</p>}
-          <section className="pl-skills-fit" aria-label="Skills fit"><strong>You meet {match.fit.met.length} of {match.fit.total} requirements</strong>
-            {match.fit.met.length > 0 && <p>Requirements met by your profile: {match.fit.met.join(", ")}</p>}
-            {match.fit.missing.length > 0 && <p>Requirements missing from your profile: {match.fit.missing.join(", ")}</p>}
-            {match.fit.total === 0 && <p>This listing has no recognized skill requirements.</p>}
-          </section>
-        </details>
+        <div className="pl-fit"><details className="pl-score"><summary>Fits your preferences · {match.score}%</summary>{match.reasons.length ? <ul>{match.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul> : <p>No matching preferences.</p>}</details>
+          <section className="pl-skills-fit" aria-label="Skills fit">{match.fit.total ? <>
+            <strong>You meet {match.fit.met.length} of {match.fit.total} requirements</strong>
+            {match.fit.missing.length > 0 ? <p>Missing: {match.fit.missing.join(", ")}</p> : <p>You meet every recognized requirement.</p>}
+          </> : <p>No recognized skill requirements</p>}</section></div>
         {app ? <Link className="pl-tracked" href={`/applications/${app}`}><Check/>In pipeline</Link> :
           <Button size="sm" disabled={!!saving} onClick={() => void save({ listing, match, origins })}><Bookmark/>{saving === listing.id ? "Saving…" : "Save"}</Button>}
       </article>;
-    })}</div> : <EmptyState icon={<Search/>} title={fullyMeetsRequirements ? "No fully matching skill sets" : text ? "No matching listings on this page" : "No listings yet"}
-      description={fullyMeetsRequirements ? "No listings with recognized requirements match every required skill in your profile yet." : text ? "Try another role, company or location." : "Configure a source in Settings to start discovering opportunities."}
-      action={fullyMeetsRequirements ? <Button onClick={() => setFullyMeetsRequirements(false)}>Show all listings</Button> : text ? <Button onClick={reset}>Reset search</Button> : <Link href="/settings#source-settings-title">Open Job sources</Link>}/>}
+    })}</div> : <EmptyState icon={<Search/>} title={fullyMeetsRequirements ? "No fully matching skill sets" : "No matching listings on this page"}
+      description={fullyMeetsRequirements ? "No listings with recognized requirements match every required skill in your profile yet." : "Try another role, company or location."}
+      action={fullyMeetsRequirements ? <Button onClick={() => setFullyMeetsRequirements(false)}>Show all listings</Button> : <Button onClick={reset}>Reset search</Button>}/>}
     {error && <p role="alert" className="pl-error">{error}</p>}
     {cursor && <Button disabled={loading} onClick={() => { if (!loadingPage.current) void load(cursor); }}>{loading ? "Loading…" : "Load more listings"}</Button>}
   </>;

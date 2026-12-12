@@ -38,3 +38,5 @@
 .editor footer { justify-content: flex-end; border-top: var(--hairline) solid var(--line); padding-top: var(--space-4); }
 .error { color: var(--danger); overflow-wrap: anywhere; }
 .countryList { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); max-height: 10rem; overflow-y: auto; padding: var(--space-2); margin-block: var(--space-2); border: var(--hairline) solid var(--line); border-radius: var(--radius-control); gap: var(--space-1) var(--space-2); }
+.resume { display: grid; gap: var(--space-2); }
+.resume p:empty { display: none; }

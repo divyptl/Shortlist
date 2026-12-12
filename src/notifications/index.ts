@@ -1,9 +1,12 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import type { ProfileData } from "../contracts/types";
-import { type Notice, sendMail } from "./mail";
+import type { z } from "zod";
+import type { MailStatus, MailTestOutcome, ProfileData } from "../contracts/types";
+import { MailError, mailFailureMessage, mailReadiness, type Notice, sendMail } from "./mail";
+export { mailReadinessLine } from "./mail";
 import { beforeSlot, DAY, digestDate, eventWindow, local, nextPermitted, type Prefs } from "./time";
 export { renderCalendar } from "./calendar";
+export { alertImportStatus, mailboxReader } from "./imap";
 
 type DB = Database.Database;
 type ProfileRow = { id: string; settings: string; created_at: string };
@@ -136,11 +139,40 @@ function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   return { subject: data.summary ? "Your weekly Shortlist summary" : r.kind === "listing" ? "New Shortlist match" : "Your Shortlist matches", items };
 }
 
-export async function sendTestEmail(db: DB, profileId: string) {
+type Outcome = z.infer<typeof MailTestOutcome>;
+type Env = Readonly<Record<string, string | undefined>>;
+
+function recordMailTest(db: DB, outcome: Outcome) {
+  db.prepare("UPDATE workspace SET mail_last_test=? WHERE singleton=1").run(JSON.stringify(outcome));
+}
+
+/** Sends a test to the profile recipient and keeps the outcome, without the address, for the status panel. */
+export async function sendTestEmail(db: DB, profileId: string, send?: typeof sendMail, clock = () => new Date(), env: Env = process.env) {
+  const deliver = send ?? ((to: string, key: string, notice: Notice) => sendMail(to, key, notice, env));
   const row = profile(db, profileId);
   const recipient = row && prefs(row).email;
-  if (!recipient) throw new Error("Configure a recipient before sending a test email.");
-  return sendMail(recipient, randomUUID(), { subject: "Shortlist test email", items: [{ label: "Your Shortlist email notifications are connected." }] });
+  const readiness = mailReadiness(env);
+  const at = () => clock().toISOString();
+  try {
+    if (!recipient) throw new MailError("no_recipient", mailFailureMessage("no_recipient", readiness.transport));
+    if (!readiness.configured) throw new MailError("not_configured", mailFailureMessage("not_configured", readiness.transport, readiness.missing));
+    const result = await deliver(recipient, randomUUID(), { subject: "Shortlist test email", items: [{ label: "Your Shortlist email notifications are connected." }] });
+    recordMailTest(db, { status: "accepted", at: at(), provider: result.provider, reason: null,
+      message: `Accepted by ${result.provider}. Check the inbox and spam folder.` });
+    return result;
+  } catch (error) {
+    const failure = error instanceof MailError ? error : new MailError("provider_rejected", mailFailureMessage("provider_rejected", readiness.transport));
+    recordMailTest(db, { status: "failed", at: at(), provider: readiness.provider, reason: failure.reason, message: failure.message });
+    throw failure;
+  }
+}
+
+export function mailStatus(db: DB, profileId: string, env: Env = process.env): z.infer<typeof MailStatus> {
+  const row = profile(db, profileId);
+  const stored = db.prepare("SELECT mail_last_test AS value FROM workspace WHERE singleton=1").get() as { value: string | null } | undefined;
+  const { transport, provider, configured, missing } = mailReadiness(env);
+  return { transport, provider, configured, missing, recipientSet: !!(row && prefs(row).email),
+    lastTest: stored?.value ? JSON.parse(stored.value) as Outcome : null };
 }
 
 const LEASE_MS = 120_000;
@@ -174,7 +206,14 @@ function claim(db: DB, owner: string, now: string) {
   }).immediate();
 }
 
-export async function tick(db: DB, owner: string, clock = () => new Date(), send = sendMail) {
+const realTransportReady = () => mailReadiness().configured;
+/**
+ * Plans due work every tick. While mail is not ready, deliveries stay pending: nothing is claimed,
+ * so no retry attempts or backoff accrue. A custom sender is assumed ready unless `ready` says otherwise.
+ */
+export async function tick(db: DB, owner: string, clock = () => new Date(),
+  send: (to: string, key: string, notice: Notice) => Promise<unknown> = sendMail,
+  ready: () => boolean = send === (sendMail as unknown) ? realTransportReady : () => true) {
   const now = clock().toISOString();
   const elected = db.transaction(() => {
     if (!holdLease(db, owner, now)) return false;
@@ -182,6 +221,7 @@ export async function tick(db: DB, owner: string, clock = () => new Date(), send
     return true;
   }).immediate();
   if (!elected) return false;
+  if (!ready()) return true;
   for (let i = 0; i < 250; i++) {
     const work = claim(db, owner, clock().toISOString());
     if (!work) break;

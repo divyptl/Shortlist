@@ -22,6 +22,20 @@
       "when": 1797072362043,
       "tag": "0002_reflective_raza",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797074102801,
+      "tag": "0003_mail_last_test",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797075504845,
+      "tag": "0004_capture_token",
+      "breakpoints": true
     }
   ]
 }

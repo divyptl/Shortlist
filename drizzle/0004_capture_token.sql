@@ -1,0 +1,1 @@
+ALTER TABLE `workspace` ADD `capture_token_hash` text;

@@ -5,18 +5,18 @@ import { api } from "@/client/api";
 import { Stage, type ApplicationData } from "../../contracts/types";
 import { Button, EmptyState, ErrorState, Field, LoadingState } from "../../ui/primitives";
 import { AddDialog } from "./add";
-import { Discovery } from "./discovery";
+import { Discovery, type DiscoveryOptions } from "./discovery";
 import { FilterControls } from "./filters";
 import { Board, PipelineTable } from "./views";
 import { emptyFilters, errorMessage, readLocal, SavedFilters, stageIcons, visibleRows, writeLocal, type Filters, type Row, type Saved, type StageName } from "./model";
 import "./pipeline.css";
 
-type PipelineProps = { profileId: string; view: "pipeline" | "discovery"; add: boolean };
+type PipelineProps = { profileId: string; view: "pipeline" | "discovery"; add: boolean; discovery?: DiscoveryOptions };
 export function Pipeline(props: PipelineProps) {
   return <PipelineView key={props.profileId + props.view} {...props}/>;
 }
 
-function PipelineView({ profileId, view, add }: PipelineProps) {
+function PipelineView({ profileId, view, add, discovery: discoveryOptions = { setup: false, adzunaConfigured: false } }: PipelineProps) {
   const discovery = view === "discovery";
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
@@ -82,7 +82,7 @@ function PipelineView({ profileId, view, add }: PipelineProps) {
     </div>
     {notice && <p role="status" className="pl-notice">{notice}</p>}
     {error ? <ErrorState title="Couldn’t load applications" description={error} onRetry={refresh}/> :
-      discovery ? <Discovery profileId={profileId} tracked={rows ?? []} onSave={refresh} text={filters.text} reset={() => setFilters(emptyFilters)}/> :
+      discovery ? <Discovery profileId={profileId} tracked={rows ?? []} onSave={refresh} text={filters.text} reset={() => setFilters(emptyFilters)} options={discoveryOptions}/> :
       !rows ? (layout === "board" ? <div className="pl-board" aria-label="Loading pipeline">
         {Stage.options.map(stage => { const Icon = stageIcons[stage]; return <section className="pl-lane" key={stage}>
           <header className="pl-lane-head"><Icon/><h2>{stage}</h2></header><LoadingState label={`Loading ${stage} applications`} rows={2}/>

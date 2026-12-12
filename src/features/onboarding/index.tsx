@@ -8,6 +8,7 @@ import { Experience, Opportunity, Profile, ProfileInput, type ProfileData } from
 import { defaultPreferences } from '@/shared/preferences';
 import { Button, Field } from '@/ui/primitives';
 import { CountryPicker } from './countries';
+import { ResumeSkills } from './resume-skills';
 import { timezoneCountry } from '@/shared/timezone-country';
 import styles from './editor.module.css';
 
@@ -48,6 +49,7 @@ function EditorForm({ profile, onSaved }: Props) {
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<OpportunityType[]>(profile?.opportunities ?? []);
   const [countries, setCountries] = useState<string[]>(profile?.countries ?? []);
+  const [skillsText, setSkillsText] = useState(profile?.skills.join('\n') ?? '');
   useEffect(() => {
     if (!profile) {
       const guess = timezoneCountry(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -143,7 +145,12 @@ function EditorForm({ profile, onSaved }: Props) {
       setBusy(false);
       onSaved(saved);
     } else {
-      router.replace('/pipeline');
+      // Enable the no-configuration feeds that fit this profile; Discovery then runs and shows the first sync.
+      // If this fails, Discovery still shows the empty state with a link to Job sources.
+      try {
+        await api<unknown>('/api/sources/defaults', { method: 'POST', body: JSON.stringify({ profileId: saved.id }) });
+      } catch { /* Discovery explains how to add sources. */ }
+      router.replace('/discovery?setup=1');
       router.refresh();
     }
   }
@@ -172,9 +179,10 @@ function EditorForm({ profile, onSaved }: Props) {
           {listFields.map(([key, label]) => (
             <Field key={key} label={label} hint="Enter one per line."><textarea name={key} rows={3} defaultValue={profile?.[key].join('\n') ?? ''} /></Field>
           ))}
-          <Field label="Skills" hint="Enter one per line. Use skill names such as Python, React, or SQL."><textarea name="skills" rows={4} defaultValue={profile?.skills.join('\n') ?? ''} /></Field>
+          <Field label="Skills" hint="Enter one per line. Use skill names such as Python, React, or SQL."><textarea name="skills" rows={4} value={skillsText} onChange={event => setSkillsText(event.target.value)} /></Field>
           <Field label="Expected graduation year" hint="Optional. Leave blank if this does not apply."><input name="graduationYear" type="number" min="1900" max="2200" step="1" defaultValue={profile?.graduationYear ?? ''} /></Field>
         </div>
+        <ResumeSkills skills={skillsText.split(/\r?\n/).map(skill => skill.trim()).filter(Boolean)} onChange={skills => setSkillsText(skills.join('\n'))}/>
         <CountryPicker values={countries} onChange={setCountries}/>
         <label><input name="remoteOnly" type="checkbox" defaultChecked={profile?.remoteOnly} />Remote opportunities only</label>
         <fieldset><legend>Experience levels</legend><div className={styles.options}>

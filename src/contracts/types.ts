@@ -4,7 +4,7 @@ import { z } from "zod";
 export const Stage = z.enum(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer", "Accepted", "Rejected", "Ghosted", "Withdrawn"]);
 export const Opportunity = z.enum(["internship", "full-time", "part-time", "co-op", "research", "freelance"]);
 export const Experience = z.enum(["student", "entry", "mid", "senior", "lead"]);
-export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow"]);
+export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow", "remoteok", "usajobs", "email-alerts"]);
 export const Id = z.uuid();
 export const Instant = z.iso.datetime({ precision: 3 });
 const label = z.string().trim().min(1).max(240);
@@ -45,6 +45,9 @@ export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("remotive") }),
   z.strictObject({ provider: z.literal("arbeitnow") }),
   z.strictObject({ provider: z.literal("adzuna"), country: z.string().regex(/^[a-z]{2}$/), query: label }),
+  z.strictObject({ provider: z.literal("remoteok") }),
+  z.strictObject({ provider: z.literal("usajobs"), query: label, location: label.nullable().default(null) }),
+  z.strictObject({ provider: z.literal("email-alerts"), mailbox: label }),
 ]);
 export const ListingInput = z.strictObject({
   title: label, company: label, location: label.nullable(), country: Country.nullable().default(null), remote: z.boolean().nullable(),
@@ -76,11 +79,21 @@ export class SourceError extends Error {
     super(message);
   }
 }
+/** One alert email as read from a mailbox. Only these fields reach an adapter. */
+export type AlertMessage = Readonly<{ from: string; subject: string; html: string; text: string; receivedAt: string | null }>;
 export interface AdapterContext {
   fetch: typeof fetch;
   signal: AbortSignal;
+  /** Adzuna: app ID and key. USAJOBS: registered email (appId) and API key (appKey). */
   credentials?: Readonly<{ appId: string; appKey: string }>;
+  /** Email alert import: reads recent messages from the named mailbox. Never fetches links. */
+  readMailbox?: (mailbox: string, signal: AbortSignal) => AsyncIterable<AlertMessage>;
 }
+/** Page details sent by the browser extension. JSON-LD is the page's own schema.org JobPosting, if any. */
+export const CaptureInput = z.strictObject({
+  url: WebUrl, title: z.string().trim().max(1000).default(""),
+  jobPosting: z.array(z.record(z.string(), z.unknown())).max(5).default([]),
+});
 export interface SourceAdapter {
   provider: z.infer<typeof Provider>;
   fetch(config: z.infer<typeof SourceConfig>, context: AdapterContext): AsyncIterable<z.infer<typeof Candidate>>;
@@ -124,7 +137,21 @@ export const ImportPreview = z.strictObject({
 });
 export const TestEmailResult = z.strictObject({
   status: z.literal("accepted"), transport: z.enum(["smtp", "resend"]),
+  provider: z.string().min(1).max(240).default("the mail provider"),
   recipient: z.email(), messageId: z.string().min(1), acceptedAt: Instant,
+});
+export const MailFailureReason = z.enum(["no_recipient", "not_configured", "auth_rejected", "unreachable", "tls_mismatch", "provider_rejected"]);
+export const MailTestOutcome = z.strictObject({
+  status: z.enum(["accepted", "failed"]), at: Instant, provider: z.string().max(240).nullable(),
+  reason: MailFailureReason.nullable(), message: z.string().max(500),
+});
+export const MailStatus = z.strictObject({
+  transport: z.enum(["smtp", "resend"]).nullable(), provider: z.string().max(240).nullable(), configured: z.boolean(),
+  missing: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).max(10), recipientSet: z.boolean(),
+  lastTest: MailTestOutcome.nullable().default(null),
+});
+export const DiscoveryDefaults = z.strictObject({
+  sources: z.array(SourceStatus), skipped: z.array(z.strictObject({ provider: Provider, reason: z.string() })).default([]),
 });
 export const Backup = z.strictObject({
   formatVersion: z.literal(1), profiles: z.array(Profile).max(100), activeProfileId: Id.nullable(),

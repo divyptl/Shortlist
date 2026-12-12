@@ -1,14 +1,16 @@
+// Prefill parameters are listed only where the public search URL was checked to honor them (12 December 2026).
+// Every other platform links to its search page. Shortlist never fetches these sites.
 type Platform = { name:string; domains:string[]; search:string; keyword?:string; country?:string };
 export const platforms: Platform[] = [
   {name:"Wellfound",domains:["wellfound.com"],search:"https://wellfound.com/jobs"},
   {name:"Work at a Startup",domains:["workatastartup.com","ycombinator.com"],search:"https://www.workatastartup.com/jobs"},
-  {name:"Underdog.io",domains:["underdog.io"],search:"https://underdog.io/startup-jobs"},
+  {name:"Underdog.io",domains:["underdog.io"],search:"https://underdog.io/"},
   {name:"Built In",domains:["builtin.com"],search:"https://builtin.com/jobs",keyword:"search"},
-  {name:"Handshake",domains:["joinhandshake.com"],search:"https://app.joinhandshake.com/stu/postings",keyword:"query"},
-  {name:"RippleMatch",domains:["ripplematch.com"],search:"https://app.ripplematch.com/v2/discover"},
-  {name:"WayUp",domains:["wayup.com"],search:"https://www.wayup.com/s/jobs/"},
+  {name:"Handshake",domains:["joinhandshake.com"],search:"https://app.joinhandshake.com/stu/postings"},
+  {name:"RippleMatch",domains:["ripplematch.com"],search:"https://ripplematch.com/jobs/"},
+  {name:"WayUp",domains:["wayup.com"],search:"https://www.wayup.com/"},
   {name:"Simplify",domains:["simplify.jobs"],search:"https://simplify.jobs/jobs"},
-  {name:"Idealist",domains:["idealist.org"],search:"https://www.idealist.org/en/jobs",keyword:"q",country:"country"},
+  {name:"Idealist",domains:["idealist.org"],search:"https://www.idealist.org/en/jobs"},
   {name:"Tech Jobs for Good",domains:["techjobsforgood.com"],search:"https://techjobsforgood.com/jobs/"},
 ];
 export function foundOn(value:string|null) {

@@ -1,6 +1,7 @@
 import { locationCountry, structuredCountry } from "../shared/countries";
 import { Candidate, ListingInput, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
 import { canonicalSkill, extractRequirements } from "./skill-taxonomy";
+import { alertLinks } from "./email-alerts";
 
 type Config = typeof SourceConfig._output;
 type ProfileData = typeof Profile._output;
@@ -11,6 +12,8 @@ type Obj = Record<string, unknown>;
 const UA = "Shortlist/1.0 (+self-hosted opportunity discovery)";
 const MAX_PAGES = 10;
 const TIMEOUT_MS = 15_000;
+/** Largest provider response read into memory. Larger bodies fail the sync instead of exhausting memory. */
+export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const obj = (value: unknown): Obj => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Obj : {};
 const get = (value: unknown, key: string): unknown => obj(value)[key];
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
@@ -79,25 +82,38 @@ function normalize(input: Obj, provider: string, fallbackCompany: string, baseUr
   return Candidate.parse({ country, externalId: `${provider}:${rawId}`, title, company, location, remote, opportunity: kind, experience: level, requirements: extractRequirements(`${title} ${description}`), description, url, pay: normalizedPay, postedAt });
 }
 
-async function request(context: Context, url: URL): Promise<unknown> {
+async function request(context: Context, url: URL, headers: Record<string, string> = {}): Promise<unknown> {
   if (context.signal.aborted) throw new SourceError("Source request aborted");
   const controller = new AbortController();
   const abort = () => controller.abort(context.signal.reason);
   context.signal.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(() => controller.abort(new Error("Source request timed out")), TIMEOUT_MS);
   try {
-    const response = await context.fetch(url, { signal: controller.signal, redirect: "error", headers: { "User-Agent": UA, Accept: "application/json" } });
+    const response = await context.fetch(url, { signal: controller.signal, redirect: "error", headers: { "User-Agent": UA, Accept: "application/json", ...headers } });
     if (!response.ok) {
       const retryAfter = response.headers.get("retry-after");
       const retryMs = retryAfter ? (/^\d+(\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now())) : 0;
       throw new SourceError(`Provider returned HTTP ${response.status}`, retryMs > 0 ? retryMs : undefined);
     }
-    return await response.json() as unknown;
+    return JSON.parse(await boundedText(response)) as unknown;
   } catch (error) {
     if (error instanceof SourceError) throw error;
     if (context.signal.aborted) throw new SourceError("Source request aborted");
     throw new SourceError(error instanceof Error ? error.message : "Source request failed");
   } finally { clearTimeout(timer); context.signal.removeEventListener("abort", abort); }
+}
+async function boundedText(response: Response): Promise<string> {
+  if (Number(response.headers.get("content-length")) > MAX_RESPONSE_BYTES) throw new SourceError("Provider response is too large");
+  if (!response.body) return await response.text();
+  const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new SourceError("Provider response is too large"); }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks, total));
 }
 function adapter(provider: SourceAdapter["provider"], run: (config: Config, context: Context) => AsyncIterable<CandidateData>): SourceAdapter {
   return { provider, async *fetch(config, context) { if (config.provider !== provider) throw new SourceError("Source configuration does not match adapter"); yield* run(config, context); } };
@@ -169,7 +185,69 @@ const arbeitnow = adapter("arbeitnow", async function* (_config, context) {
   }
 });
 
-const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow };
+// Remote OK requires a followed link back to the listing on Remote OK and naming Remote OK as the source.
+const remoteok = adapter("remoteok", async function* (_config, context) {
+  const rows = await request(context, new URL("https://remoteok.com/api"));
+  for (const item of Array.isArray(rows) ? rows.slice(1) : []) {
+    const row = obj(item); if (!text(row.position) || !row.id) continue;
+    const tags = Array.isArray(row.tags) ? row.tags.map(text).filter(Boolean) : [];
+    const candidate = normalize({ ...row, title: row.position, location: text(row.location) || null }, "remoteok", text(row.company) || "Unknown company", row.url, row.date);
+    if (!candidate) continue;
+    candidate.externalId = `remoteok:${scalar(row.id)}`; candidate.remote = true;
+    candidate.pay = money(typeof row.salary_min === "number" && row.salary_min > 0 ? row.salary_min : null, typeof row.salary_max === "number" && row.salary_max > 0 ? row.salary_max : null, "USD", "year");
+    candidate.requirements = extractRequirements(`${candidate.title} ${tags.join(", ")} ${candidate.description}`);
+    candidate.opportunity = opportunity(tags.join(" ")) ?? opportunity(candidate.title);
+    yield Candidate.parse(candidate);
+  }
+});
+// USAJOBS public data may be reused; OPM asks that USAJOBS be named as the source without implying endorsement.
+const usajobs = adapter("usajobs", async function* (config, context) {
+  const value = config as Extract<Config, {provider:"usajobs"}>; const credentials = context.credentials;
+  if (!credentials?.appId || !credentials.appKey) throw new SourceError("USAJOBS credentials are not configured");
+  const period: Record<string, "hour" | "year" | "month"> = { PA: "year", PH: "hour", PM: "month" };
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const url = new URL("https://data.usajobs.gov/api/search");
+    url.searchParams.set("Keyword", value.query); if (value.location) url.searchParams.set("LocationName", value.location);
+    url.searchParams.set("ResultsPerPage", "100"); url.searchParams.set("Page", String(page));
+    const result = obj(get(await request(context, url, { "User-Agent": credentials.appId, "Authorization-Key": credentials.appKey }), "SearchResult"));
+    const rows = Array.isArray(result.SearchResultItems) ? result.SearchResultItems : [];
+    for (const item of rows) {
+      const job = obj(get(item, "MatchedObjectDescriptor")); const id = scalar(get(item, "MatchedObjectId")) || scalar(job.PositionID);
+      const pay = obj(Array.isArray(job.PositionRemuneration) ? job.PositionRemuneration[0] : null);
+      const schedule = Array.isArray(job.PositionSchedule) ? text(get(job.PositionSchedule[0], "Name")) : "";
+      const place = Array.isArray(job.PositionLocation) ? obj(job.PositionLocation[0]) : {};
+      const details = obj(get(job.UserArea, "Details"));
+      const candidate = normalize({ title: job.PositionTitle, location: text(job.PositionLocationDisplay) || null, description: text(details.JobSummary) || text(job.QualificationSummary) },
+        "usajobs", text(job.OrganizationName) || text(job.DepartmentName) || "US federal government", job.PositionURI, job.PublicationStartDate);
+      if (!candidate || !id) continue;
+      candidate.externalId = `usajobs:${id}`;
+      candidate.country = structuredCountry(place.CountryCode) ?? locationCountry(candidate.location) ?? null;
+      candidate.remote = /anywhere in the u\.?s\.?|remote/i.test(candidate.location ?? "") ? true : null;
+      candidate.opportunity = opportunity(schedule) ?? opportunity(candidate.title);
+      const interval = period[text(pay.RateIntervalCode)];
+      candidate.pay = interval ? money(Number(pay.MinimumRange) || null, Number(pay.MaximumRange) || null, "USD", interval) : null;
+      yield Candidate.parse(candidate);
+    }
+    const pages = Number(get(result.UserArea, "NumberOfPages"));
+    if (rows.length < 100 || (Number.isFinite(pages) && page >= pages)) break;
+  }
+});
+// Reads alert emails the user routed to one mailbox label. Links are parsed from the message and never requested.
+const emailAlerts = adapter("email-alerts", async function* (config, context) {
+  const value = config as Extract<Config, {provider:"email-alerts"}>;
+  if (!context.readMailbox) throw new SourceError("Email alert import is turned off");
+  const seen = new Set<string>();
+  for await (const message of context.readMailbox(value.mailbox, context.signal)) {
+    for (const link of alertLinks(message)) {
+      if (seen.has(link.externalId)) continue;
+      seen.add(link.externalId);
+      const candidate = normalize({ title: link.title }, "email-alerts", link.company, link.url, link.postedAt);
+      if (candidate) { candidate.externalId = link.externalId; yield Candidate.parse(candidate); }
+    }
+  }
+});
+
+const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow, remoteok, usajobs, "email-alerts": emailAlerts };
 export function getAdapter(provider: SourceAdapter["provider"]): SourceAdapter { return registry[provider]; }
 export function canonicalKey(listing: Partial<ListingData> & {url?: string | null}): string {
   if (!listing.url) return `manual:${crypto.randomUUID()}`;
@@ -179,7 +257,7 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
 export function scoreListing(profile: ProfileData, listing: ListingData): {score:number; reasons:string[]; fit:{met:string[];missing:string[];total:number}} {
   const hasCountries = profile.countries.length > 0;
   const countryMatch = listing.country ? profile.countries.includes(listing.country) : null;
-  const remoteAllowed = profile.remoteOnly && listing.remote === true;
+  const remoteAllowed = listing.remote === true;
   const outsideCountry = hasCountries && countryMatch === false && !remoteAllowed;
   const localMatch = profile.locations.length ? phraseMatch(profile.locations, listing.location ?? "") : false;
   let locationResult: boolean | null;

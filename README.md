@@ -6,85 +6,157 @@ A self-hosted job and internship tracker. Create a search profile, discover matc
 
 ## Quick start for beginners
 
-Install Git and Docker Desktop on Windows (WSL 2 backend) or macOS. On Linux use Docker Desktop or Docker Engine with the Compose plugin. For the Node path on any of these systems, install Git and Node.js 24.
+You need about ten minutes. Shortlist runs on your own computer and keeps its data there.
+
+### 1. Install the tools
+
+Choose **one** way to run Shortlist. Docker is the simplest because it needs no Node setup.
+
+| System | Docker way | Node way |
+| --- | --- | --- |
+| Windows 10/11 | [Git](https://git-scm.com/download/win) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) with the WSL 2 backend | Git and 64-bit [Node.js 24](https://nodejs.org/) |
+| macOS | Git (run `git --version` to be offered the Command Line Tools) and Docker Desktop | Git and Node.js 24 |
+| Linux | Git plus Docker Desktop, or Docker Engine with the Compose plugin | Git and Node.js 24 from your package manager or nodejs.org |
+
+Open a terminal: PowerShell on Windows, Terminal on macOS or your usual shell on Linux. The commands below are the same on every system.
+
+### 2. Get the code and create your settings file
 
 ```sh
 git clone https://github.com/divyptl/shortlist-tracker.git
 cd shortlist-tracker
+npm run setup
 ```
 
-The private repository requires a GitHub account with access. Copy the settings template using `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Follow either launch method below.
+The repository is private, so Git asks you to sign in with a GitHub account that has access. `npm run setup` copies `.env.example` to `.env` and prints the next step. It never overwrites an existing `.env`. If npm is not installed (Docker way), copy the file yourself: `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Every setting in `.env` is optional.
 
-**Stop and update.** Stop Compose with `docker compose down`, run `git pull --ff-only`, then rebuild with `docker compose up --build -d`. With Node, press Ctrl+C, pull the update, run `npm ci`, and restart with `npm run dev`.
+### 3. Run it
 
-**Reset.** Export JSON first. To permanently remove the Docker database, run `docker compose down -v` before starting again. For Node, stop the app, rename the data directory as a backup, and restart.
-
-**Troubleshooting**
-
-- Docker unavailable: start Docker Desktop and wait for its engine, or start the Docker service on Linux.
-- Port 3000 busy: stop the conflicting service or change the Compose mapping to `127.0.0.1:3001:3000`. For Node use `npm run dev -- --port 3001` and open port 3001.
-- Wrong Node version: check `node --version`, select Node 24 and reopen the terminal before installing packages.
-- Windows native build errors: use official 64-bit Node 24 with the checked-in .npmrc and lockfile, then run `npm ci` from the project directory. Docker also includes the required SQLite binaries.
-
-Google Calendar cannot subscribe to a localhost calendar URL. Its servers need a reachable HTTPS feed, or you can import a downloaded .ics snapshot.
-
-See the [20-minute walkthrough](docs/MANUAL-TEST.md) to verify a new installation.
-
-## Start with Docker
-
-From the repository directory, run this command with Docker Compose 2.24 or later.
+Docker way (Docker Desktop must be running):
 
 ```sh
 docker compose up --build -d
 ```
 
-Open [Shortlist on localhost](http://127.0.0.1:3000). Select your opportunity types and give the profile a name. Roles, compensation and email are optional. Choose **Add application** to enter a role or paste a link. To discover listings, open **Settings → Job sources** and add a board or feed.
-
-Compose binds port 3000 on loopback and stores SQLite in the `shortlist-data` named volume. `docker compose down` stops the service and preserves the volume. For fictional sample applications, run `docker compose exec shortlist npm run seed` and reload.
-
-## Run with Node
-
-Install Node.js 24, then run:
+Node way:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the local workspace](http://127.0.0.1:3000). The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for demo data. Set `DATA_DIR` to use a different local directory.
+### 4. Open it
+
+Go to [http://127.0.0.1:3000](http://127.0.0.1:3000). Choose your opportunity types, then roles, countries and skills, then an optional email address. When you create the profile, Shortlist turns on the public feeds that fit it and runs the first sync. Discovery shows the progress for each source.
+
+### Stop, update and restart
+
+| Task | Docker | Node |
+| --- | --- | --- |
+| Stop | `docker compose down` | Press Ctrl+C in the terminal |
+| Start again | `docker compose up -d` | `npm run dev` |
+| Update | `git pull --ff-only`, then `docker compose up --build -d` | Stop, `git pull --ff-only`, `npm ci`, then `npm run dev` |
+| Apply `.env` edits | `docker compose up -d --force-recreate` | Stop, then `npm run dev` |
+
+Compose reads `.env` only when it creates the container, so a plain `docker compose up -d` keeps the old values. Use `--force-recreate` after every `.env` edit.
+
+### Reset to an empty workspace
+
+Resetting deletes every profile, application and note. First choose **Settings → Import and export → JSON backup**. Then:
+
+- Docker: run `docker compose down`, then `docker volume rm shortlist-tracker_shortlist-data`, then `docker compose up -d`. Run `docker volume ls` if your folder name differs; the volume name starts with the folder name.
+- Node: stop the app, rename the `data` folder (for example to `data-old`) and run `npm run dev`.
+
+To restore, open **Settings → Import data**, choose the JSON backup, preview it and apply it.
+
+### Keep your data safe
+
+- Docker stores the database in the named volume `shortlist-data`. `docker compose down`, rebuilds and updates keep it.
+- Never run `docker compose down -v`. The `-v` flag deletes the volume and every record in it.
+- Export a JSON backup before updates and resets, and keep it private because it contains your applications and contacts.
+- With Node, the database is `data/shortlist.sqlite`. Back up the whole `data` folder while the app is stopped.
+
+### Troubleshooting
+
+- **`docker` is not recognized, or "Cannot connect to the Docker daemon".** Start Docker Desktop and wait until it says the engine is running. On Linux run `sudo systemctl start docker`.
+- **Port 3000 is already in use.** Stop the other app, or change the port mapping in `compose.yaml` to `127.0.0.1:3001:3000` and open port 3001. For Node use `npm run dev -- --port 3001`.
+- **`npm ci` fails or the engine is unsupported.** Run `node --version`. It must start with `v24`. Install Node 24, reopen the terminal and try again.
+- **Windows build errors during `npm ci`.** Use official 64-bit Node 24 and run the command from the project folder. Docker avoids this because the image includes the SQLite binaries.
+- **Mail settings did nothing.** Docker needs `docker compose up -d --force-recreate` after editing `.env`. At startup the server logs one line beginning `Shortlist mail:` that says whether mail is ready and names any missing variables. See it with `docker compose logs shortlist` or in the Node terminal.
+- **Discovery is empty.** Open **Discovery** to see each source's sync state, select **Sync now**, or add company boards in **Settings → Job sources**.
+- **The page does not load after an update.** Run `docker compose logs shortlist` or read the Node terminal output for the error.
+
+See the [20-minute walkthrough](docs/MANUAL-TEST.md) to check a new installation.
+
+## Docker details
+
+Compose needs Docker Compose 2.24 or later. It binds port 3000 on loopback only, so other devices on your network cannot open it. For fictional sample applications, run `docker compose exec shortlist npm run seed` and reload.
+
+## Node details
+
+The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for demo data. Set `DATA_DIR` to use a different local directory.
 
 ## Discovery and tracking
 
 Choose target countries and enter your skills in the profile editor. Discovery shows a preference score alongside the requirements detected in the listing text. Expand the fit details to see missing skills, or filter to listings where you meet every detected requirement. Check the original posting for qualifications the vocabulary does not cover.
 
-In Job sources, paste a Greenhouse, Lever or Ashby careers URL or select a starter board. Review the provider and board name before adding it. Search shortcuts open other platforms in a new tab. The [summer internships](https://github.com/SimplifyJobs/Summer2027-Internships) and [new-grad roles](https://github.com/SimplifyJobs/New-Grad-Positions) collections are available as links credited to Pitt CSC & Simplify.
+After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and Adzuna for the profile's country and first role once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. Discovery then syncs them one at a time and shows the progress. When nothing has arrived yet, Discovery lists the enabled sources with their sync state, a **Sync now** button and a link to Job sources. A source you paused stays paused.
 
-- Add Greenhouse, Lever and Ashby company boards by slug. Remotive and Arbeitnow use public feeds. Adzuna requires your own API credentials. Each discovery result includes its source link and match reasons.
+In **Settings → Job sources** you can add company boards three ways. Shortlist reads the address on your device and never opens the careers page.
+
+- **Paste a careers URL** from Greenhouse (`job-boards.greenhouse.io/name`, `boards.greenhouse.io/embed/job_board?for=name`), Lever (`jobs.lever.co/name`, `jobs.eu.lever.co/name`) or Ashby (`jobs.ashbyhq.com/name`).
+- **Add many boards** by pasting one URL, `provider:name` pair (such as `lever:palantir` or `lever-eu:name`) or bare board name per line. Preview shows which lines will be added, which are already configured, repeated or unrecognized, before anything is saved.
+- **Starter boards** lists about 40 public company boards grouped by opportunity type and region, filtered to the current profile by default. Choosing one adds it to the bulk list for preview. Each board answered with open postings on 12 December 2026; maintainers can re-check them with `npm run check:starters`.
+
+Search shortcuts open other platforms in a new tab. The [summer internships](https://github.com/SimplifyJobs/Summer2027-Internships) and [new-grad roles](https://github.com/SimplifyJobs/New-Grad-Positions) collections are available as links credited to Pitt CSC & Simplify. Shortlist never scrapes LinkedIn, Indeed, Naukri or any site whose terms forbid automated access.
+
+- Add Greenhouse, Lever and Ashby company boards by slug. Remotive, Arbeitnow and Remote OK use public feeds. Adzuna and USAJOBS require your own free API credentials. Each discovery result includes its source link and match reasons.
+- **Save from any page:** load the `extension` folder in Chrome (chrome://extensions → Developer mode → Load unpacked). Create a capture token under **Settings → Save from any page**, then paste this Shortlist's address and the token into the extension's options. Clicking the extension saves the open job page to the active profile, using the page's own job posting data when it has some. Revoke the token in Settings to disconnect it.
+- **Email alerts (experimental):** filter job alert emails into one label, set `ALERT_IMPORT_ENABLED=true`, and add an **Email alerts** source with that label. Shortlist reads the label with your mail app password without marking anything read, keeps links to known job sites, and never opens them.
 - Switch between search profiles using the sidebar. Use the board or sortable table, save filters in your browser, and open an application to record contacts, referrals, resume versions, compensation, events and stage history.
 - Press **Ctrl/Cmd+K** for commands, **N** to add an application and **/** to focus filters. A stage menu supports keyboard moves on the board.
 - The dashboard shows how many applications reached each stage, response rate, and weekly submissions.
 
 ## Email, calendar and access
 
-Copy [.env.example](.env.example) to `.env` to configure optional integrations. Apply changes by restarting the dev server or running `docker compose up -d`.
+Configure optional integrations in `.env`, then restart (`docker compose up -d --force-recreate` or restart `npm run dev`).
 
 | Setting | Use |
 | --- | --- |
 | `TRACKER_PASSWORD` | Require a password to open the workspace. |
-| `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Configure SMTP. For Gmail, use the Gmail address as sender and username, an app password, and port 587 with STARTTLS. |
+| `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Send through SMTP. See [Set up Gmail](#set-up-gmail). |
 | `MAIL_TRANSPORT=resend`, `RESEND_API_KEY`, `MAIL_FROM` | Send through Resend using a verified sender. |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Enable Adzuna discovery with your country and query. |
+| `USAJOBS_EMAIL`, `USAJOBS_API_KEY` | Enable USAJOBS discovery. Use the email you registered the key with. |
+| `ALERT_IMPORT_ENABLED`, `IMAP_HOST`, `IMAP_PORT` | Experimental email alert import over IMAP with `SMTP_USER` and `SMTP_PASS`. `IMAP_HOST` is derived for Gmail and Outlook. |
 
-Set the recipient, digest frequency, time zone and quiet hours in the profile editor. Use **Settings → Send test** to check delivery. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and weekly summaries. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
+**Settings → Notifications** shows the mail status: the transport, the names of any missing variables (never their values), whether this profile has a recipient, and the last test result. **Send test** reports a specific reason when it fails: no recipient, mail not configured, sign-in rejected, server unreachable or port blocked, a TLS setting mismatch, or a message the provider refused. The server log records the provider's error code. On success it shows "Accepted by Gmail for you@example.com. Check inbox and spam." Acceptance means the provider took the message; check that it arrived.
 
-Create a calendar URL in Settings and subscribe from a calendar client that can reach the server. The URL grants read access to events across profiles. Rotating it revokes the previous subscription.
+Set the recipient, digest frequency, time zone and quiet hours in the profile editor. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and weekly summaries. While mail is not configured these reminders wait in the queue without using retry attempts, and they send once mail is configured if they are still relevant. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
+
+Create a calendar URL in Settings and subscribe from a calendar client that can reach the server. The URL grants read access to events across profiles. Rotating it revokes the previous subscription. Google Calendar cannot subscribe to a localhost URL, because Google's servers fetch the feed and cannot reach your computer. Use a desktop calendar app such as Apple Calendar, Outlook or Thunderbird on the same computer, or serve Shortlist over a reachable HTTPS address.
 
 ## Set up Gmail
 
-1. Turn on 2-Step Verification in your Google account security settings.
-2. Create an [app password](https://myaccount.google.com/apppasswords) for Shortlist.
-3. In `.env`, set `MAIL_TRANSPORT=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and `SMTP_SECURE=false`. Set both `MAIL_FROM` and `SMTP_USER` to your Gmail address and `SMTP_PASS` to the app password.
-4. Restart the development server or run `docker compose up -d` to apply the environment. Set the recipient in the profile editor and click **Settings → Send test**.
+1. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/twosv) for your Google account. Gmail only offers app passwords after this.
+2. Open [App passwords](https://myaccount.google.com/apppasswords), enter the name `Shortlist` and select **Create**. Copy the 16-character password. Google shows it once.
+3. Open `.env` in a text editor and set these values, using your own address:
+
+   ```sh
+   MAIL_TRANSPORT=smtp
+   MAIL_FROM=you@gmail.com
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=you@gmail.com
+   SMTP_PASS=your16letterapppassword
+   ```
+
+   Paste the app password without spaces. Do not use your normal Google password, and never commit `.env` or share it.
+4. Restart: `docker compose up -d --force-recreate` for Docker, or stop and rerun `npm run dev` for Node.
+5. In **Settings → Search profile**, enter the notification email and save. Under **Notifications**, check that Configuration says Ready, then select **Send test**. Check the inbox and the spam folder.
+
+If the test reports a rejected sign-in, create a new app password. If it cannot reach the server, your network may block port 587; try port 465 with `SMTP_SECURE=true`.
 
 ## Backups
 
@@ -97,7 +169,8 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
-npx playwright install chromium
+npx playwright install chromium   # or set PLAYWRIGHT_CHANNEL=msedge or chrome
+npm run check:starters            # optional, contacts the starter boards' public APIs
 npm run test:e2e
 ```
 

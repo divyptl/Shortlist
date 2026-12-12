@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Shortlist",
+  "version": "1.0.0",
+  "description": "Saves the job page you are looking at to your own self-hosted Shortlist.",
+  "minimum_chrome_version": "116",
+  "action": { "default_title": "Save to Shortlist", "default_popup": "popup.html" },
+  "options_ui": { "page": "options.html", "open_in_tab": false },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
+}

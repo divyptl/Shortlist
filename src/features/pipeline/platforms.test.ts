@@ -6,8 +6,8 @@ it("recognizes platform hostnames and excludes lookalikes",()=>{
  expect(foundOn("https://app.joinhandshake.com/stu/jobs/123")).toBe("Handshake");
 });
 it("encodes supported query fields and leaves unsupported searches alone",()=>{
- const idealist=platforms.find(p=>p.name==="Idealist")!;
- const query=new URL(searchLink(idealist,"C++ developer","IN")).searchParams;
- expect([query.get("q"),query.get("country")]).toEqual(["C++ developer","IN"]);
- expect(searchLink(platforms[0]!,"role","FR")).toBe(platforms[0]!.search);
+ const builtIn=platforms.find(p=>p.name==="Built In")!;
+ expect(new URL(searchLink(builtIn,"C++ developer","IN")).searchParams.get("search")).toBe("C++ developer");
+ expect(new URL(searchLink(builtIn,"C++ developer","IN")).searchParams.has("country")).toBe(false);
+ for(const site of platforms.filter(p=>!p.keyword)) expect(searchLink(site,"role","FR")).toBe(new URL(site.search).href);
 });

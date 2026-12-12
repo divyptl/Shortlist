@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { z } from "zod";
-import { Stage, type ApplicationData, type CalendarEvent, type ListingData, type Match, type ProfileInput, type SourceConfig, type Transition, type SkillFit } from "../contracts/types";
+import { Stage, type ApplicationData, type CalendarEvent, type ListingData, type MailTestOutcome, type Match, type ProfileInput, type SourceConfig, type Transition, type SkillFit } from "../contracts/types";
 
 const id = () => text().primaryKey();
 const stage = () => text().$type<z.infer<typeof Stage>>();
@@ -13,7 +13,8 @@ export const profiles = sqliteTable("profiles", {
 });
 export const workspace = sqliteTable("workspace", {
   singleton: integer().primaryKey(), activeProfileId: text("active_profile_id").references(() => profiles.id, { onDelete: "set null" }),
-  calendarTokenHash: text("calendar_token_hash"),
+  calendarTokenHash: text("calendar_token_hash"), captureTokenHash: text("capture_token_hash"),
+  mailLastTest: text("mail_last_test", { mode: "json" }).$type<z.infer<typeof MailTestOutcome>>(),
 }, t => [check("singleton_one", sql`${t.singleton} = 1`)]);
 export const sources = sqliteTable("sources", {
   id: id(), configKey: text("config_key").notNull().unique(), config: json<z.infer<typeof SourceConfig>>(),

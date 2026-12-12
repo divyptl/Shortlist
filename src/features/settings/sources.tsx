@@ -1,0 +1,230 @@
+"use client";
+
+import * as React from "react";
+import { Check, Eye, Plus, RefreshCw } from "lucide-react";
+import { Opportunity, type ProfileData, type SourceConfig, type SourceStatus } from "../../contracts/types";
+import { Button, Field, LabeledSelect } from "../../ui/primitives";
+import { api, ApiFailure } from "@/client/api";
+import { boardKey, boardUrl, bulkLimit, detectBoard, filterStarters, parseBulk, profileRegions, starterRegions,
+  type BoardConfig, type BoardProvider, type BulkRow, type StarterRegion } from "./boards";
+
+type SourceStatusData = typeof SourceStatus._output;
+type SourceConfigData = typeof SourceConfig._output;
+type Provider = SourceConfigData["provider"];
+
+const providers: Array<{ value: Provider; label: string }> = [
+  { value: "greenhouse", label: "Greenhouse" }, { value: "lever", label: "Lever" }, { value: "ashby", label: "Ashby" },
+  { value: "remotive", label: "Remotive" }, { value: "adzuna", label: "Adzuna" }, { value: "arbeitnow", label: "Arbeitnow" },
+  { value: "remoteok", label: "Remote OK" }, { value: "usajobs", label: "USAJOBS" }, { value: "email-alerts", label: "Email alerts (experimental)" },
+];
+const boardProviders = providers.slice(0, 3) as Array<{ value: BoardProvider; label: string }>;
+const providerLabel = (provider: Provider) => providers.find(p => p.value === provider)!.label;
+const typeLabels: Record<typeof Opportunity._output, string> = {
+  internship: "Internships", "full-time": "Full-time", "part-time": "Part-time", "co-op": "Co-ops", research: "Research", freelance: "Freelance",
+};
+
+function sourceLabel(source: Pick<SourceStatusData, "config">): string {
+  const config = source.config;
+  if (config.provider === "adzuna") return `Adzuna · ${config.country.toUpperCase()} · ${config.query}`;
+  if (config.provider === "remotive") return "Remotive remote jobs";
+  if (config.provider === "arbeitnow") return "Arbeitnow";
+  if (config.provider === "remoteok") return "Remote OK remote jobs";
+  if (config.provider === "usajobs") return `USAJOBS · ${config.query}${config.location ? ` · ${config.location}` : ""}`;
+  if (config.provider === "email-alerts") return `Email alerts · ${config.mailbox}`;
+  return `${providerLabel(config.provider)} · ${config.slug}${config.provider === "lever" ? ` · ${config.region.toUpperCase()}` : ""}`;
+}
+const boardConfigs = (sources: SourceStatusData[]) => sources.map(s => s.config)
+  .filter((config): config is BoardConfig => config.provider === "greenhouse" || config.provider === "lever" || config.provider === "ashby");
+const rowText: Record<BulkRow["status"], string> = { new: "Will add", configured: "Already configured", duplicate: "Repeated line", invalid: "Not recognized" };
+const message = (error: unknown) => error instanceof Error ? error.message : "The request could not be completed.";
+const formatDate = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+
+export function SourceSettings({ profile, notify }: { profile: ProfileData; notify: (text: string) => void }) {
+  const [sources, setSources] = React.useState<SourceStatusData[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState("");
+  const [working, setWorking] = React.useState<string | null>(null);
+  const [provider, setProvider] = React.useState<Provider>("greenhouse");
+  const [pasted, setPasted] = React.useState("");
+  const [slug, setSlug] = React.useState("");
+  const [region, setRegion] = React.useState<"global" | "eu">("global");
+  const [countryOverride, setCountry] = React.useState<string | null>(null);
+  const country = countryOverride ?? profile.countries[0]?.toLowerCase() ?? "us";
+  const [query, setQuery] = React.useState("");
+  const [place, setPlace] = React.useState("");
+  const [mailbox, setMailbox] = React.useState("Job alerts");
+  const [bulk, setBulk] = React.useState("");
+  const [bulkProvider, setBulkProvider] = React.useState<BoardProvider>("greenhouse");
+  const [bulkRegion, setBulkRegion] = React.useState<"global" | "eu">("global");
+  const [preview, setPreview] = React.useState<BulkRow[] | null>(null);
+  const [bulkResults, setBulkResults] = React.useState<Record<number, string>>({});
+  const [starterType, setStarterType] = React.useState<string>("profile");
+  const [starterRegion, setStarterRegion] = React.useState<string>("profile");
+
+  const refresh = React.useCallback(async () => {
+    setLoading(true); setError("");
+    try { setSources(await api<SourceStatusData[]>("/api/sources")); }
+    catch (cause) { setError(message(cause)); }
+    finally { setLoading(false); }
+  }, []);
+  React.useEffect(() => { void refresh(); }, [refresh]);
+
+  const detected = pasted ? detectBoard(pasted) : null;
+  function paste(value: string) {
+    setPasted(value);
+    const board = detectBoard(value);
+    if (board) { setProvider(board.provider); setSlug(board.slug); setRegion(board.provider === "lever" ? board.region : "global"); }
+  }
+
+  async function addSource(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pasted && !detected) { setError("Use a Greenhouse, Lever or Ashby board URL, or clear the field to configure a source manually."); return; }
+    const config = buildConfig(provider, slug, region, country, query, place, mailbox);
+    if (!config) { setError("Complete the required source details first."); return; }
+    setWorking("new"); setError("");
+    try {
+      await api<SourceStatusData>("/api/sources", { method: "POST", body: JSON.stringify(config) });
+      setSlug(""); setPasted(""); setQuery(""); notify(`${sourceLabel({ config })} added. Scheduled sync is on.`);
+      await refresh();
+    } catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); }
+  }
+
+  async function toggle(source: SourceStatusData) {
+    setWorking(source.id); setError("");
+    try {
+      await api<SourceStatusData>(`/api/sources/${source.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !source.enabled }) });
+      await refresh();
+    } catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); }
+  }
+
+  async function sync(source: SourceStatusData) {
+    setWorking(source.id); setError("");
+    try {
+      const { processed } = await api<{ processed: number }>(`/api/sources/${source.id}/sync`, { method: "POST" });
+      notify(`${sourceLabel(source)} synced ${processed} ${processed === 1 ? "listing" : "listings"}.`);
+    } catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); await refresh(); }
+  }
+
+  function editBulk(value: string) { setBulk(value); setPreview(null); setBulkResults({}); }
+  const showPreview = () => { setPreview(parseBulk(bulk, bulkProvider, bulkRegion, boardConfigs(sources))); setBulkResults({}); };
+  const toAdd = preview?.filter((row): row is Extract<BulkRow, { config: BoardConfig }> => row.status === "new") ?? [];
+
+  async function addBulk() {
+    setWorking("bulk"); setError("");
+    let added = 0;
+    for (const row of toAdd) {
+      let result: string;
+      try { await api<SourceStatusData>("/api/sources", { method: "POST", body: JSON.stringify(row.config) }); result = "Added"; added++; }
+      catch (cause) { result = cause instanceof ApiFailure && cause.status === 409 ? "Already configured" : message(cause); }
+      setBulkResults(previous => ({ ...previous, [row.line]: result }));
+    }
+    setWorking(null);
+    notify(`Added ${added} of ${toAdd.length} ${toAdd.length === 1 ? "board" : "boards"}. Scheduled sync is on.`);
+    await refresh();
+  }
+
+  const types = starterType === "profile" ? profile.opportunities : starterType === "all" ? [] : [starterType as typeof Opportunity._output];
+  const regions = starterRegion === "profile" ? profileRegions(profile.countries, profile.remoteOnly) : starterRegion === "all" ? [] : [starterRegion as StarterRegion];
+  const shown = filterStarters(types, regions);
+  const configured = new Set(boardConfigs(sources).map(boardKey));
+  const listed = new Set(parseBulk(bulk, bulkProvider, bulkRegion).flatMap(row => row.config ? [boardKey(row.config)] : []));
+  function addStarters(boards: BoardConfig[]) {
+    const lines = boards.filter(board => !configured.has(boardKey(board)) && !listed.has(boardKey(board))).map(boardUrl);
+    if (lines.length) editBulk([bulk.trimEnd(), ...lines].filter(Boolean).join("\n"));
+  }
+
+  return <section className="settings-section" aria-labelledby="source-settings-title">
+    <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>Sources are shared by all profiles. Adding one turns on scheduled sync.</p></div>
+      <Button variant="quiet" size="sm" onClick={() => void refresh()} aria-label="Refresh source status"><RefreshCw aria-hidden="true" /></Button></div>
+    {error && <p className="settings-error" role="alert">{error}</p>}
+    <div className="settings-panel">
+      {loading && !sources.length ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 ? <p className="settings-muted">No sources configured. Add a company board or public feed below.</p> : (
+        <ul className="settings-source-list">
+          {sources.map(source => <li key={source.id} className="settings-source-row">
+            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last successful sync ${formatDate(source.lastSuccessAt)}` : "Not synced yet"}{source.nextPollAt ? ` · Next poll ${formatDate(source.nextPollAt)}` : ""}</span>{source.lastError && <span className="settings-error-text">{source.lastError}</span>}</div>
+            <div className="settings-source-actions"><span className={`settings-status${source.enabled ? " is-enabled" : ""}`}>{source.enabled ? "Enabled" : "Paused"}</span>
+              <Button size="sm" variant="quiet" disabled={!source.enabled || working !== null} onClick={() => void sync(source)}><RefreshCw aria-hidden="true" /> {working === source.id ? "Syncing…" : "Sync"}</Button>
+              <Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void toggle(source)}>{source.enabled ? "Pause" : "Enable"}</Button></div>
+          </li>)}
+        </ul>
+      )}
+
+      <form className="settings-add-source" onSubmit={event => void addSource(event)}>
+        <h4>Add a source</h4>
+        <Field label="Paste a careers URL" hint="Greenhouse, Lever and Ashby URLs are read on this device. Shortlist does not open the page."><input type="text" inputMode="url" value={pasted} onChange={event => paste(event.target.value)} /></Field>
+        {pasted && <p className="settings-provider-note" role="status">{detected ? `Detected ${providerLabel(detected.provider)} board “${detected.slug}”${detected.provider === "lever" && detected.region === "eu" ? " in the EU region" : ""}. Review and add below.` : "Not a Greenhouse, Lever or Ashby board URL. Other sites can be saved as applications instead."}</p>}
+        <LabeledSelect label="Provider" value={provider} onValueChange={value => { setPasted(""); setProvider(value as Provider); }} options={providers} />
+        {(provider === "greenhouse" || provider === "lever" || provider === "ashby") && <Field label={provider === "lever" ? "Company site" : "Board name"} hint="Use the provider board name or site token."><input required maxLength={120} value={slug} onChange={event => setSlug(event.target.value)} /></Field>}
+        {provider === "lever" && <LabeledSelect label="Lever region" value={region} onValueChange={value => setRegion(value as "global" | "eu")} options={[{ value: "global", label: "Global" }, { value: "eu", label: "Europe" }]} />}
+        {provider === "adzuna" && <><Field label="Country code" hint="Two lowercase letters, such as us or gb."><input required pattern="[a-z]{2}" maxLength={2} value={country} onChange={event => setCountry(event.target.value.toLowerCase())} /></Field><Field label="Search query"><input required maxLength={240} value={query} onChange={event => setQuery(event.target.value)} /></Field>
+          <p className="settings-muted settings-provider-note">Adzuna needs ADZUNA_APP_ID and ADZUNA_APP_KEY in .env. Restart Shortlist after adding them.</p></>}
+        {provider === "remotive" && <p className="settings-muted settings-provider-note">Remotive is a shared feed. It is limited to one fetch every six hours and its listings are delayed by 24 hours.</p>}
+        {provider === "remoteok" && <p className="settings-muted settings-provider-note">Remote OK is a shared remote-jobs feed, fetched at most once every six hours. Each listing links back to Remote OK as its source.</p>}
+        {provider === "usajobs" && <><Field label="Search query"><input required maxLength={240} value={query} onChange={event => setQuery(event.target.value)} /></Field>
+          <Field label="Location" hint="Optional, such as Denver, Colorado."><input maxLength={240} value={place} onChange={event => setPlace(event.target.value)} /></Field>
+          <p className="settings-muted settings-provider-note">USAJOBS needs USAJOBS_EMAIL and USAJOBS_API_KEY in .env, from a free key at developer.usajobs.gov. Restart Shortlist after adding them. Listings come from USAJOBS; Shortlist is not endorsed by OPM.</p></>}
+        {provider === "email-alerts" && <><Field label="Mailbox label" hint="The folder or Gmail label your job alert emails are filtered into."><input required maxLength={240} value={mailbox} onChange={event => setMailbox(event.target.value)} /></Field>
+          <p className="settings-muted settings-provider-note">Experimental and off by default. Set ALERT_IMPORT_ENABLED=true in .env and restart. Shortlist signs in over IMAP with SMTP_USER and SMTP_PASS, reads this label without marking mail as read, and keeps only links to known job sites. It never opens the links.</p></>}
+        {provider === "arbeitnow" && <p className="settings-muted settings-provider-note">Arbeitnow’s public job feed is paginated and shared across profiles.</p>}
+        <Button type="submit" disabled={working !== null}><Plus aria-hidden="true" /> Add source</Button>
+      </form>
+
+      <div className="settings-bulk">
+        <h4>Add many boards</h4>
+        <Field label="Boards, one per line" hint={`Paste careers URLs, provider:name pairs such as lever:palantir, or board names. Up to ${bulkLimit} at a time.`}>
+          <textarea rows={6} value={bulk} spellCheck={false} onChange={event => editBulk(event.target.value)} />
+        </Field>
+        <div className="settings-bulk-options">
+          <LabeledSelect label="Provider for board names" value={bulkProvider} onValueChange={value => editBulkOption(() => setBulkProvider(value as BoardProvider))} options={boardProviders} />
+          {bulkProvider === "lever" && <LabeledSelect label="Lever region for board names" value={bulkRegion} onValueChange={value => editBulkOption(() => setBulkRegion(value as "global" | "eu"))} options={[{ value: "global", label: "Global" }, { value: "eu", label: "Europe" }]} />}
+        </div>
+        <div className="settings-inline-actions">
+          <Button variant="secondary" disabled={!bulk.trim() || working !== null} onClick={showPreview}><Eye aria-hidden="true" /> Preview</Button>
+          {preview && <Button disabled={!toAdd.length || working !== null} onClick={() => void addBulk()}><Plus aria-hidden="true" /> {working === "bulk" ? "Adding…" : `Add ${toAdd.length} ${toAdd.length === 1 ? "board" : "boards"}`}</Button>}
+        </div>
+        {preview && <table className="settings-bulk-preview" aria-label="Board preview">
+          <thead><tr><th scope="col">Line</th><th scope="col">Board</th><th scope="col">Status</th></tr></thead>
+          <tbody>{preview.map(row => <tr key={row.line} data-status={row.status}>
+            <td>{row.line}</td>
+            <td>{row.config ? sourceLabel({ config: row.config }) : row.input}</td>
+            <td>{bulkResults[row.line] ?? (row.status === "invalid" ? row.message : rowText[row.status])}</td>
+          </tr>)}</tbody>
+        </table>}
+      </div>
+
+      <div className="settings-starters">
+        <h4>Starter boards</h4>
+        <p className="settings-muted">Public company boards checked on 12 December 2026. Choose boards to add them to the list above, then preview.</p>
+        <div className="settings-bulk-options">
+          <LabeledSelect label="Opportunity type" value={starterType} onValueChange={setStarterType}
+            options={[{ value: "profile", label: "This profile’s types" }, { value: "all", label: "All types" }, ...Opportunity.options.map(value => ({ value, label: typeLabels[value] }))]} />
+          <LabeledSelect label="Region" value={starterRegion} onValueChange={setStarterRegion}
+            options={[{ value: "profile", label: "This profile’s countries" }, { value: "all", label: "All regions" }, ...starterRegions]} />
+        </div>
+        {shown.length ? <>
+          <ul className="settings-starter-list" aria-label="Starter boards">
+            {shown.map(starter => { const key = boardKey(starter.board), done = configured.has(key), queued = listed.has(key);
+              return <li key={key}><Button size="sm" variant="secondary" disabled={done || queued} onClick={() => addStarters([starter.board])}>
+                {done || queued ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}{starter.name}<span className="settings-muted"> · {providerLabel(starter.board.provider)}{done ? " · Added" : queued ? " · Listed" : ""}</span>
+              </Button></li>; })}
+          </ul>
+          <Button variant="quiet" size="sm" onClick={() => addStarters(shown.map(starter => starter.board))}>List all {shown.length} shown</Button>
+        </> : <p className="settings-muted">No starter boards match. Choose All types or All regions.</p>}
+      </div>
+    </div>
+  </section>;
+
+  function editBulkOption(change: () => void) { change(); setPreview(null); setBulkResults({}); }
+}
+
+function buildConfig(provider: Provider, slug: string, region: "global" | "eu", country: string, query: string, place: string, mailbox: string): SourceConfigData | null {
+  if (provider === "greenhouse" || provider === "ashby") return slug.trim() ? { provider, slug: slug.trim() } : null;
+  if (provider === "lever") return slug.trim() ? { provider, slug: slug.trim(), region } : null;
+  if (provider === "adzuna") return /^[a-z]{2}$/.test(country) && query.trim() ? { provider, country, query: query.trim() } : null;
+  if (provider === "usajobs") return query.trim() ? { provider, query: query.trim(), location: place.trim() || null } : null;
+  if (provider === "email-alerts") return mailbox.trim() ? { provider, mailbox: mailbox.trim() } : null;
+  return { provider };
+}

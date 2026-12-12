@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enqueueListingMatch, renderCalendar, sendTestEmail, tick } from "./index";
-import { renderMail, type Notice } from "./mail";
+import { enqueueListingMatch, mailStatus, renderCalendar, sendTestEmail, tick } from "./index";
+import { classifyMailError, MailError, mailReadiness, mailReadinessLine, renderMail, type Notice } from "./mail";
 import { digestDate, eventWindow, nextPermitted, type Prefs } from "./time";
+import { alertImportStatus, imapHost } from "./imap";
 
 const dbs: Database.Database[] = [];
 const now = "2026-12-07T09:00:00.000Z";
@@ -13,7 +14,8 @@ const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency:
 function setup(changes: Partial<Prefs> = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
-  db.exec(readFileSync("drizzle/0000_initial.sql", "utf8"));
+  for (const file of readdirSync("drizzle").filter(name => name.endsWith(".sql")).sort()) db.exec(readFileSync("drizzle/" + file, "utf8"));
+  db.prepare("INSERT INTO workspace(singleton) VALUES(1) ON CONFLICT DO NOTHING").run();
   db.prepare("INSERT INTO profiles(id,settings,created_at) VALUES('p',?,?)").run(JSON.stringify({ preferences: { ...defaults, ...changes } }), old);
   db.prepare(`INSERT INTO listings(id,canonical_key,title,company,description,first_seen_at,last_seen_at)
     VALUES('l','example','Engineer','Shortlist','',?,?)`).run(old, old);
@@ -29,7 +31,7 @@ function addEvent(db: Database.Database, starts: string, kind = "interview") {
 }
 function sender() {
   return vi.fn(async (to: string, key: string, content: Notice) => ({
-    status: "accepted" as const, transport: "smtp" as const, recipient: to, messageId: key + content.subject, acceptedAt: now }));
+    status: "accepted" as const, transport: "smtp" as const, provider: "Gmail", recipient: to, messageId: key + content.subject, acceptedAt: now }));
 }
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
 
@@ -58,7 +60,7 @@ describe("scheduler", () => {
   it("collapses missed deadlines and cancels a retry after rescheduling", async () => {
     const db = setup({ ghostAfterDays: null }), send = sender(); addApp(db);
     addEvent(db, "2026-12-09T00:00:00.000Z", "deadline");
-    send.mockImplementation(async (_to, _key, content) => { if (content.subject.includes("deadline")) throw Error(); return { status: "accepted", transport: "smtp", recipient: _to, messageId: _key, acceptedAt: now }; });
+    send.mockImplementation(async (_to, _key, content) => { if (content.subject.includes("deadline")) throw Error(); return { status: "accepted", transport: "smtp", provider: "Gmail", recipient: _to, messageId: _key, acceptedAt: now }; });
     await tick(db, "one", () => new Date(now), send);
     expect(db.prepare("SELECT json_extract(payload,'$.window') w, attempts FROM deliveries WHERE kind='event'").all()).toEqual([{ w: "3", attempts: 1 }]);
     db.prepare("UPDATE events SET starts_at=?").run("2026-12-20T00:00:00.000Z");
@@ -94,20 +96,108 @@ it("escapes mail and folds UTF-8 calendar lines without revealing private event 
 
 
 
-it("reports Resend acceptance for the configured recipient and redacts rejection details", async () => {
-  const db = setup();
-  vi.stubEnv("MAIL_TRANSPORT", "resend");
-  vi.stubEnv("MAIL_FROM", "shortlist@example.com");
-  vi.stubEnv("RESEND_API_KEY", "example-private-token");
-  const provider = vi.fn().mockResolvedValueOnce(Response.json({ id: "provider-id" }))
-    .mockResolvedValueOnce(new Response("private provider diagnostics", { status: 403 }));
-  vi.stubGlobal("fetch", provider);
-  try {
-    await expect(sendTestEmail(db, "p")).resolves.toMatchObject({ recipient: defaults.email, status: "accepted", transport: "resend" });
-    const body = JSON.parse(provider.mock.calls[0]![1].body);
-    expect(body.to).toEqual([defaults.email]); expect(body.headers["Message-ID"]).toMatch(/^<.+@shortlist\.local>$/);
-    await expect(sendTestEmail(db, "p")).rejects.toThrow("The mail provider did not confirm acceptance. Check mail settings and retry.");
-  } finally {
-    vi.unstubAllGlobals(); vi.unstubAllEnvs();
-  }
+const gmail = { MAIL_TRANSPORT: "smtp", MAIL_FROM: "shortlist@example.com", SMTP_HOST: "smtp.gmail.com", SMTP_USER: "shortlist@example.com", SMTP_PASS: "example-app-password" };
+
+describe("mail readiness", () => {
+  it("names missing variables without revealing values", () => {
+    expect(mailReadiness({})).toEqual({ transport: "smtp", provider: null, configured: false, missing: ["MAIL_FROM", "SMTP_HOST"] });
+    expect(mailReadiness({ ...gmail, SMTP_PASS: "" })).toMatchObject({ provider: "Gmail", configured: false, missing: ["SMTP_PASS"] });
+    expect(mailReadiness({ MAIL_FROM: "a@example.com", SMTP_HOST: "relay.internal" })).toMatchObject({ configured: true, provider: "relay.internal" });
+    expect(mailReadiness({ MAIL_TRANSPORT: "resend", MAIL_FROM: "a@example.com" })).toMatchObject({ transport: "resend", missing: ["RESEND_API_KEY"] });
+    expect(mailReadiness({ MAIL_TRANSPORT: "carrier-pigeon" })).toMatchObject({ transport: null, missing: ["MAIL_TRANSPORT", "MAIL_FROM"] });
+    const line = mailReadinessLine({ ...gmail, SMTP_PASS: "" });
+    expect(line).toContain("Missing SMTP_PASS");
+    expect(line).not.toContain("shortlist@example.com");
+    expect(mailReadinessLine(gmail)).toContain("ready to send through Gmail (smtp)");
+  });
+  it("maps nodemailer failures to specific reasons", () => {
+    const cases: Array<[object, string]> = [
+      [{ code: "EAUTH", responseCode: 535 }, "auth_rejected"],
+      [{ code: "ENOAUTH" }, "auth_rejected"],
+      [{ code: "ESOCKET", originalCode: "ERR_SSL_WRONG_VERSION_NUMBER", message: "wrong version number" }, "tls_mismatch"],
+      [{ code: "ETIMEDOUT", timeoutType: "GREETING_TIMEOUT", message: "Greeting never received" }, "tls_mismatch"],
+      [{ code: "ETLS" }, "tls_mismatch"],
+      [{ code: "ESOCKET", originalCode: "ECONNREFUSED" }, "unreachable"],
+      [{ code: "EDNS", originalCode: "ENOTFOUND" }, "unreachable"],
+      [{ code: "ETIMEDOUT", timeoutType: "CONNECTION_TIMEOUT" }, "unreachable"],
+      [{ code: "EENVELOPE", responseCode: 553 }, "provider_rejected"],
+      [new Error("unexpected"), "provider_rejected"],
+    ];
+    for (const [error, reason] of cases) expect(classifyMailError(error), JSON.stringify(error)).toBe(reason);
+  });
+});
+
+describe("test email", () => {
+  it("explains a missing recipient or configuration and records the outcome", async () => {
+    const send = sender(), clock = () => new Date(now);
+    const noRecipient = setup({ email: null });
+    await expect(sendTestEmail(noRecipient, "p", send, clock, gmail)).rejects.toMatchObject({ reason: "no_recipient", message: expect.stringContaining("Add a recipient email") });
+    const db = setup();
+    await expect(sendTestEmail(db, "p", send, clock, { ...gmail, SMTP_PASS: "" })).rejects.toThrow("Set SMTP_PASS in .env, then restart Shortlist.");
+    expect(send).not.toHaveBeenCalled();
+    expect(mailStatus(db, "p", { ...gmail, SMTP_PASS: "" })).toEqual({ transport: "smtp", provider: "Gmail", configured: false, missing: ["SMTP_PASS"],
+      recipientSet: true, lastTest: { status: "failed", at: now, provider: "Gmail", reason: "not_configured", message: "Mail is not configured. Set SMTP_PASS in .env, then restart Shortlist." } });
+    await expect(sendTestEmail(db, "p", send, clock, gmail)).resolves.toMatchObject({ provider: "Gmail", recipient: defaults.email });
+    const status = mailStatus(db, "p", gmail);
+    expect(status.lastTest).toEqual({ status: "accepted", at: now, provider: "Gmail", reason: null, message: "Accepted by Gmail. Check the inbox and spam folder." });
+    expect(JSON.stringify(status)).not.toContain("example-app-password");
+    expect(JSON.stringify(status)).not.toContain(defaults.email!);
+  });
+  it("reports Resend acceptance and a rejected key with the code logged but no provider text", async () => {
+    const db = setup();
+    const env = { MAIL_TRANSPORT: "resend", MAIL_FROM: "shortlist@example.com", RESEND_API_KEY: "example-private-token" };
+    const provider = vi.fn().mockResolvedValueOnce(Response.json({ id: "provider-id" }))
+      .mockResolvedValueOnce(new Response("private provider diagnostics", { status: 403 }));
+    vi.stubGlobal("fetch", provider);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(sendTestEmail(db, "p", undefined, undefined, env)).resolves.toMatchObject({ recipient: defaults.email, status: "accepted", transport: "resend", provider: "Resend" });
+      const body = JSON.parse(provider.mock.calls[0]![1].body);
+      expect(body.to).toEqual([defaults.email]); expect(body.headers["Message-ID"]).toMatch(/^<.+@shortlist\.local>$/);
+      const failure = sendTestEmail(db, "p", (to, key, notice) => import("./mail").then(m => m.sendMail(to, key, notice, env)), undefined, env);
+      await expect(failure).rejects.toBeInstanceOf(MailError);
+      await expect(failure).rejects.toThrow("Resend rejected the API key.");
+      expect(log).toHaveBeenCalledWith("Shortlist mail failed: reason=auth_rejected code=HTTP_403 original=- response=403 command=-");
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|example\.com/);
+    } finally {
+      vi.unstubAllGlobals(); log.mockRestore();
+    }
+  });
+});
+
+describe("unconfigured mail", () => {
+  it("keeps reminders pending without spending retry attempts, then sends once mail is ready", async () => {
+    const db = setup({ ghostAfterDays: null }), send = sender(); addApp(db);
+    let ready = false;
+    const pending = () => db.prepare("SELECT kind,attempts,sent_at AS sentAt,last_error AS error FROM deliveries WHERE kind='follow'").all();
+    for (const minutes of [0, 1, 60, 600]) await tick(db, "one", () => new Date(Date.parse(now) + minutes * 60_000), send, () => ready);
+    expect(send).not.toHaveBeenCalled();
+    expect(pending()).toEqual([{ kind: "follow", attempts: 0, sentAt: null, error: null }]);
+    ready = true;
+    const later = () => new Date(Date.parse(now) + 601 * 60_000);
+    await tick(db, "one", later, send, () => ready);
+    await tick(db, "one", later, send, () => ready);
+    expect(send.mock.calls.filter(call => call[2].subject === "Time to follow up")).toHaveLength(1);
+    expect(pending()).toEqual([{ kind: "follow", attempts: 1, sentAt: later().toISOString(), error: null }]);
+  });
+  it("treats the real transport as unready when variables are missing", async () => {
+    const db = setup({ ghostAfterDays: null }); addApp(db);
+    vi.stubEnv("MAIL_FROM", ""); vi.stubEnv("SMTP_HOST", "");
+    try {
+      await tick(db, "one", () => new Date(now));
+      const rows = db.prepare("SELECT attempts,sent_at AS sentAt FROM deliveries").all();
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every(row => JSON.stringify(row) === JSON.stringify({ attempts: 0, sentAt: null }))).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
+
+describe("email alert import readiness", () => {
+  it("is off by default and derives the IMAP host from the SMTP provider", () => {
+    expect(alertImportStatus({ SMTP_HOST: "smtp.gmail.com", SMTP_USER: "u", SMTP_PASS: "p" })).toEqual({ enabled: false, ready: false, missing: [] });
+    expect(alertImportStatus({ ALERT_IMPORT_ENABLED: "true", SMTP_HOST: "smtp.gmail.com", SMTP_USER: "u", SMTP_PASS: "p" }).ready).toBe(true);
+    expect(alertImportStatus({ ALERT_IMPORT_ENABLED: "true", SMTP_HOST: "relay.example.com" }).missing).toEqual(["IMAP_HOST", "SMTP_USER", "SMTP_PASS"]);
+    expect([imapHost({ SMTP_HOST: "smtp.office365.com" }), imapHost({ SMTP_HOST: "smtp.fastmail.com" }), imapHost({ IMAP_HOST: "mail.example.com", SMTP_HOST: "smtp.gmail.com" })])
+      .toEqual(["outlook.office365.com", "imap.fastmail.com", "mail.example.com"]);
+  });
 });

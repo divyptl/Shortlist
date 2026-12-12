@@ -14,7 +14,11 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await page.getByRole("button",{name:"Continue",exact:true}).click();
   await page.getByLabel("Notification email").fill("research@example.test");
   await page.getByRole("button",{name:"Create profile",exact:true}).click();
-  await expect(page).toHaveURL(/\/pipeline$/);
+  await expect(page).toHaveURL(/\/discovery$/);
+  await expect(page.getByText(/First sync finished/)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({hasText:"Remotive"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Open Job sources"})).toBeVisible();
+  await page.goto("/pipeline");
   await page.keyboard.press("n");
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Role",{exact:true}).fill("Python and Kubernetes intern");
@@ -37,7 +41,13 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await page.goto("/settings");
   await page.getByLabel("Paste a careers URL").fill("https://jobs.eu.lever.co/example");
   await expect(page.getByLabel("Company site")).toHaveValue("example");
+  await page.getByLabel("Boards, one per line").fill("jobs.ashbyhq.com/linear\nlever:palantir\nnot a board!");
+  await page.getByRole("button",{name:"Preview",exact:true}).click();
+  await expect(page.getByRole("table",{name:"Board preview"}).getByRole("row")).toHaveCount(4);
+  await expect(page.getByRole("button",{name:"Add 2 boards",exact:true})).toBeEnabled();
+  await expect(page.getByLabel("Mail status")).toContainText("Ready");
   await page.getByRole("button",{name:"Send test",exact:true}).click();
+  await expect(page.getByText("Accepted by 127.0.0.1 for research@example.test. Check inbox and spam.",{exact:true})).toBeVisible();
   await expect.poll(()=>{try{return readFileSync("test-results/received.eml","utf8");}catch{return "";}}).toContain("Subject: Shortlist test email");
   const email=readFileSync("test-results/received.eml","utf8");
   for(const text of ["research@example.test","text/plain","text/html"]) expect(email).toContain(text);

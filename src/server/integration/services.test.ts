@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb } from "../../db/client";
 import { defaultPreferences } from "../../shared/preferences";
 import { createSource, saveProfile } from "../data/profiles";
@@ -6,6 +6,7 @@ import { createApplication } from "../data/applications";
 import { handleImport, handleExport } from "./portability";
 import { authorize, session } from "./auth";
 import { syncSource } from "./sync";
+import { discoveryDefaults, enableDiscoveryDefaults } from "./discovery";
 import phase4Backup from "./fixtures/phase4-backup.json";
 
 const state = globalThis as typeof globalThis & { shortlistDatabase?: ReturnType<typeof openDb> };
@@ -87,4 +88,36 @@ it("authenticates same-origin writes and invalidates the signed cookie on logout
   expect(authorize(new Request(url, { method: "POST", headers: { cookie, origin: "http://elsewhere.example" } }))?.status).toBe(403);
   expect((await session(new Request(url, { method: "DELETE", headers: { cookie } }))).status).toBe(204);
   expect(authorize(new Request(url, { headers: { cookie } }))?.status).toBe(401);
+});
+
+describe("discovery defaults", () => {
+  const base = { preferences: defaultPreferences("UTC"), opportunities: ["internship" as const], roles: [], keywords: [], locations: [],
+    companies: [], experience: [], minimumPay: null, remoteOnly: false };
+  const providers = (result: ReturnType<typeof enableDiscoveryDefaults>) => result.sources.map(source => source.config.provider).sort();
+  it("enables Remotive and Arbeitnow, and explains how to add Adzuna", () => {
+    const p = saveProfile({ ...base, name: "Berlin", countries: ["DE"] });
+    const result = enableDiscoveryDefaults(p.id, {});
+    expect(providers(result)).toEqual(["arbeitnow", "remotive"]);
+    expect(result.sources.every(source => source.enabled && source.lastAttemptAt === null)).toBe(true);
+    expect(result.skipped).toEqual([{ provider: "adzuna", reason: "Set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env and restart to add Adzuna." }]);
+    expect(providers(enableDiscoveryDefaults(p.id, {}))).toEqual(["arbeitnow", "remotive"]);
+  });
+  it("adds Adzuna for the profile country and role when keys exist, and skips Arbeitnow outside Europe", () => {
+    const p = saveProfile({ ...base, name: "Pune", countries: ["IN"], roles: ["Data analyst"] });
+    const result = enableDiscoveryDefaults(p.id, { ADZUNA_APP_ID: "id", ADZUNA_APP_KEY: "key" });
+    expect(result.sources.map(source => source.config)).toContainEqual({ provider: "adzuna", country: "in", query: "Data analyst" });
+    expect(result.skipped.map(skip => skip.provider)).toEqual(["arbeitnow"]);
+    expect(discoveryDefaults({ ...p, countries: ["KE"] }, { ADZUNA_APP_ID: "id", ADZUNA_APP_KEY: "key" }).skipped.map(s => s.reason))
+      .toContain("Adzuna does not cover this profile's countries.");
+    expect(discoveryDefaults({ ...p, countries: [], roles: [] }, { ADZUNA_APP_ID: "id", ADZUNA_APP_KEY: "key" }).configs)
+      .toContainEqual({ provider: "adzuna", country: "us", query: "intern" });
+  });
+  it("leaves a source the user paused alone", () => {
+    const remotive = createSource({ provider: "remotive" });
+    state.shortlistDatabase!.prepare("UPDATE sources SET enabled=0 WHERE id=?").run(remotive.id);
+    const p = saveProfile({ ...base, name: "Remote", countries: [], remoteOnly: true });
+    const result = enableDiscoveryDefaults(p.id, {});
+    expect(providers(result)).toEqual(["arbeitnow"]);
+    expect(result.skipped).toContainEqual({ provider: "remotive", reason: "Paused in Job sources. Enable it there to include it." });
+  });
 });
