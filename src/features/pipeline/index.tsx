@@ -28,13 +28,12 @@ function PipelineView({ profileId, view, add }: PipelineProps) {
   const [saved, setSaved] = useState<Saved>([]);
   const [adding, setAdding] = useState<StageName | null>(add ? "Saved" : null);
   const focusTarget = useRef<HTMLElement | null>(null);
-  const addButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(new Set<string>());
   const layoutKey = `shortlist.v1.pipeline.layout.${profileId}`;
   const filtersKey = `shortlist.v1.pipeline.filters.${profileId}`;
   function openAdd(stage: StageName = "Saved") {
-    focusTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : addButton.current;
+    focusTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : search.current;
     setAdding(stage);
   }
   useEffect(() => {
@@ -69,9 +68,7 @@ function PipelineView({ profileId, view, add }: PipelineProps) {
   const filtered = !!(filters.text || filters.company || filters.stage !== "all" || filters.deadline !== "all");
   const changeLayout = (next: "board" | "table") => { setLayout(next); writeLocal(layoutKey, next); };
   return <section className="pl-page">
-    <header className="pl-head"><div><h1>{discovery ? "Discovery" : "Pipeline"}</h1>
-      {!discovery && rows && <p>{rows.length} {rows.length === 1 ? "application" : "applications"}</p>}</div>
-      <Button variant="primary" ref={addButton} onClick={() => openAdd()}><Plus/>Add application</Button></header>
+    {!discovery && rows && <p>{rows.length} {rows.length === 1 ? "application" : "applications"}</p>}
     <div className="pl-toolbar">
       <Field label={discovery ? "Search listings" : "Search applications"} className="pl-search"><input ref={search}
         value={filters.text} placeholder="Role, company or location…" onChange={e => setFilters({ ...filters, text: e.target.value })}/></Field>
@@ -96,7 +93,7 @@ function PipelineView({ profileId, view, add }: PipelineProps) {
       !visible.length ? <EmptyState icon={<SlidersHorizontal/>} title="No applications match these filters" action={<Button onClick={() => setFilters(emptyFilters)}>Reset filters</Button>}/> :
       layout === "board" ? <Board rows={visible} now={now} shown={filtered && filters.stage !== "all" ? [filters.stage] : Stage.options} move={move} busy={busy} add={openAdd}/> :
       <PipelineTable rows={visible} now={now} move={move} busy={busy}/>}
-    {adding && <AddDialog profileId={profileId} initialStage={adding} returnFocus={focusTarget.current ?? addButton.current} close={() => setAdding(null)}
+    {adding && <AddDialog profileId={profileId} initialStage={adding} returnFocus={focusTarget.current ?? search.current} close={() => setAdding(null)}
       added={() => { setAdding(null); setNotice("Application added to the pipeline."); refresh(); }}/>}
   </section>;
 }

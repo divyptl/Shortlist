@@ -144,7 +144,7 @@ export function Settings({ profile }: { profile: ProfileData }) {
   return (
     <div className="settings-page">
       <header className="settings-heading">
-        <div><p className="settings-eyebrow">WORKSPACE</p><h2>Settings</h2><p>Manage {currentProfile.name}, connected job feeds, notifications, and your data.</p></div>
+        <div><p>Manage {currentProfile.name}, connected job feeds, notifications, and your data.</p></div>
         <Link className="settings-link" href="/onboarding"><Plus aria-hidden="true" /> Create profile</Link>
       </header>
 
@@ -154,7 +154,7 @@ export function Settings({ profile }: { profile: ProfileData }) {
       </section>
 
       <section className="settings-section" aria-labelledby="source-settings-title">
-        <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>Feeds are shared across profiles. Adding a source does not enable polling.</p></div><Button variant="quiet" size="sm" onClick={() => void refreshSources()} aria-label="Refresh source status"><RefreshCw aria-hidden="true" /></Button></div>
+        <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>Adding a source enables scheduled sync for all profiles.</p></div><Button variant="quiet" size="sm" onClick={() => void refreshSources()} aria-label="Refresh source status"><RefreshCw aria-hidden="true" /></Button></div>
         {sourceError && <p className="settings-error" role="alert">{sourceError}</p>}
         <div className="settings-panel">
           {sourceLoading ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 ? <p className="settings-muted">No sources configured. Add an ATS board or public feed below.</p> : (

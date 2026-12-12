@@ -11,7 +11,7 @@ Phase 2 adds the product screens. Create a search profile, discover listings, sa
 | 0 · Architecture, contracts, and design tokens | Complete, tagged `phase-0` |
 | 1 · Data, discovery, notifications, and UI foundations | Complete |
 | 2 · Product screens | Implemented |
-| 3 · Integration, browser tests, and accessibility review | Planned |
+| 3 · Integration, browser tests, and accessibility review | Complete |
 | 4 · Docker quickstart, release documentation, and contributor setup | Planned |
 
 ## Run Shortlist locally

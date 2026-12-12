@@ -1,4 +1,4 @@
-.pl-page { min-width: 0; max-width: 100%; color: var(--text); display: grid; gap: var(--space-5); padding: clamp(16px,3vw,40px); }
+.pl-page { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; color: var(--text); display: grid; gap: var(--space-5); padding: 0; }
 .pl-page svg, .pl-pop svg, .pl-menu svg, .pl-dialog svg { width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); flex: none; }
 .pl-head, .pl-lane-head, .pl-card-line, .pl-meta, .pl-card-foot span, .pl-switch, .pl-discovery-main, .pl-origins, .pl-tracked, .pl-filter-actions, .pl-saved, .pl-found, .pl-dialog header, .pl-dialog footer { display: flex; align-items: center; gap: var(--space-2); }
 .pl-head { justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); }
