@@ -23,7 +23,10 @@ export function validSession(cookie: string | undefined) {
 function originError(request: Request) {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return null;
   const origin = request.headers.get("origin");
-  if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  const url = new URL(request.url);
+  // Next can normalize a loopback hostname internally. Host preserves the browser-facing authority.
+  const authority = request.headers.get("host") ?? url.host;
+  if ((origin && origin !== url.protocol + "//" + authority) || request.headers.get("sec-fetch-site") === "cross-site") {
     return failure("forbidden", "Open Shortlist on its own origin to make changes.");
   }
   return null;

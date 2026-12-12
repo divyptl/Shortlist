@@ -4,17 +4,17 @@ Shortlist is a self-hosted job and internship tracker. It keeps search profiles,
 
 ## Project status
 
-Phase 1 is complete. The database, API, six job-source adapters, notification worker, calendar feed, and shared UI components are implemented. The next phase builds the screens for onboarding, discovery, the application pipeline, dashboard, and settings.
+Phase 2 adds the product screens. Create a search profile, discover listings, save applications, and track their progress on the board or in the table. Open an application to edit its details, schedule events, or review its stage history. Settings includes profile editing, discovery sources, email testing, calendar subscriptions, and data import and export.
 
 | Phase | Status |
 | --- | --- |
 | 0 · Architecture, contracts, and design tokens | Complete, tagged `phase-0` |
 | 1 · Data, discovery, notifications, and UI foundations | Complete |
-| 2 · Product screens | Planned |
+| 2 · Product screens | Implemented |
 | 3 · Integration, browser tests, and accessibility review | Planned |
 | 4 · Docker quickstart, release documentation, and contributor setup | Planned |
 
-## Run the development API
+## Run Shortlist locally
 
 Use Node.js 24 and npm.
 
@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Open [the workspace endpoint](http://127.0.0.1:3000/api/workspace) to check the installation. The server creates the SQLite database under `./data` on first run. To populate fictional demo records, run `npm run seed`.
+Open [Shortlist](http://127.0.0.1:3000) to create your first profile. The server creates the SQLite database under `./data` on first run. To populate fictional demo records, run `npm run seed` and reload the page.
 
 ```sh
 npm run typecheck

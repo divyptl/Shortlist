@@ -1,0 +1,73 @@
+.dashboard {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+  color: var(--text);
+  font: var(--type-body)/var(--leading-body) var(--font-ui);
+  font-variant-numeric: var(--font-data);
+  container-type: inline-size;
+}
+
+.dashboard h1 {
+  margin: 0;
+  font-size: var(--type-heading);
+  line-height: var(--leading-heading);
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@container (min-width: 40rem) {
+  .metrics { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+
+.panel {
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.panel h2 { margin: 0; font-size: var(--type-subhead); }
+.panel p { margin: var(--space-2) 0 0; color: var(--secondary); }
+.volume { grid-column: 1 / -1; }
+.rate { display: block; margin-top: var(--space-5); font-size: var(--type-heading); line-height: var(--leading-heading); }
+
+.table {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.table th, .table td {
+  padding: var(--space-2) var(--space-1);
+  border-bottom: var(--hairline) solid var(--line);
+}
+
+.table th { text-align: start; font-weight: 500; }
+.table thead th { color: var(--muted); font-size: var(--type-caption); }
+.table td, .table thead th:last-child { text-align: end; }
+.funnelValue { display: flex; align-items: center; gap: var(--space-2); }
+.track { flex: 1; height: var(--space-2); background: var(--raised); }
+.fill, .bar { display: block; background: var(--secondary); }
+.fill { height: 100%; }
+.plot {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-2);
+  height: calc(3 * var(--space-12));
+  margin-top: var(--space-6);
+  border-bottom: var(--hairline) solid var(--control-line);
+}
+
+.column { display: flex; align-items: flex-end; justify-content: center; }
+.bar { width: 70%; max-width: var(--space-8); }
+.axis { display: flex; justify-content: space-between; margin-top: var(--space-1); color: var(--muted); font-size: var(--type-caption); }
+.details { margin-top: var(--space-4); }
+.details summary { width: fit-content; cursor: pointer; color: var(--secondary); }
+.details summary:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: var(--space-1); }

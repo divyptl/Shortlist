@@ -71,6 +71,9 @@ it("authenticates same-origin writes and invalidates the signed cookie on logout
   expect(login.status).toBe(200);
   const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
   expect(authorize(new Request(url, { headers: { cookie } }))).toBeNull();
+  expect(authorize(new Request(url, { method: "POST", headers: {
+    cookie, host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000",
+  } }))).toBeNull();
   expect(authorize(new Request(url, { method: "POST", headers: { cookie, origin: "http://elsewhere.example" } }))?.status).toBe(403);
   expect((await session(new Request(url, { method: "DELETE", headers: { cookie } }))).status).toBe(204);
   expect(authorize(new Request(url, { headers: { cookie } }))?.status).toBe(401);

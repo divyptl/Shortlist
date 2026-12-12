@@ -1,0 +1,198 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import type { z } from 'zod';
+import { api } from '@/client/api';
+import { Experience, Opportunity, Profile, ProfileInput, type ProfileData } from '@/contracts/types';
+import { defaultPreferences } from '@/shared/preferences';
+import { Button, Field } from '@/ui/primitives';
+import styles from './editor.module.css';
+
+export type { ProfileData } from '@/contracts/types';
+
+type Props = { profile?: ProfileData; onSaved?: (profile: ProfileData) => void };
+type OpportunityType = z.infer<typeof Opportunity>;
+
+const titles = ['Choose opportunity types', 'Set matching preferences', 'Set notifications and reminders'];
+const opportunityLabels: Record<OpportunityType, string> = {
+  internship: 'Internship', 'full-time': 'Full-time', 'part-time': 'Part-time',
+  'co-op': 'Co-op', research: 'Research', freelance: 'Freelance',
+};
+const listFields = [
+  ['roles', 'Roles'], ['keywords', 'Keywords'], ['locations', 'Locations'], ['companies', 'Companies'],
+] as const;
+
+
+function text(data: FormData, key: string) {
+  return String(data.get(key) ?? '').trim();
+}
+
+function optionalNumber(value: string) {
+  return value === '' ? null : Number(value);
+}
+
+export function ProfileEditor(props: Props) {
+  return <EditorForm key={props.profile?.id ?? 'new'} {...props} />;
+}
+
+function EditorForm({ profile, onSaved }: Props) {
+  const router = useRouter();
+  const titleId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastStep = useRef(0);
+  const locked = useRef(false);
+  const [prefs] = useState(() => profile?.preferences ?? defaultPreferences(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  const [step, setStep] = useState(0);
+  const [selected, setSelected] = useState<OpportunityType[]>(profile?.opportunities ?? []);
+  const [customName, setCustomName] = useState<string | undefined>(profile?.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const name = customName ?? (selected.length ? `${selected.map(type => opportunityLabels[type]).join(' + ')} search` : '');
+
+  useEffect(() => {
+    if (step !== lastStep.current) heading.current?.focus();
+    lastStep.current = step;
+  }, [step]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (locked.current) return;
+    const data = new FormData(event.currentTarget);
+    setError('');
+    if (!selected.length || !name.trim() || name.trim().length > 240) {
+      setStep(0);
+      setError(!selected.length ? 'Select at least one opportunity type.' : 'Enter a profile name between 1 and 240 characters.');
+      return;
+    }
+    if (step === 0) {
+      setStep(1);
+      return;
+    }
+
+    const lists = Object.fromEntries(listFields.map(([key]) => {
+      const raw = String(data.get(key) ?? '');
+      const original = profile?.[key];
+      const values = original && raw === original.join('\n') ? original : raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      return [key, values];
+    }));
+    const amount = optionalNumber(text(data, 'amount'));
+    const start = text(data, 'start');
+    const end = text(data, 'end');
+    const input = ProfileInput.safeParse({
+      ...lists, name, opportunities: selected, experience: data.getAll('experience'),
+      remoteOnly: data.has('remoteOnly'),
+      minimumPay: amount === null ? null : { amount, currency: text(data, 'currency').toUpperCase(), period: text(data, 'period') },
+      preferences: step === 1 ? prefs : {
+        email: text(data, 'email') || null, frequency: text(data, 'frequency'), timezone: text(data, 'timezone'),
+        quietHours: start || end ? { start, end } : null,
+        followUpDays: optionalNumber(text(data, 'followUpDays')), ghostAfterDays: optionalNumber(text(data, 'ghostAfterDays')),
+      },
+    });
+    if (!input.success) {
+      const issue = input.error.issues[0];
+      const field = String(issue?.path[0] ?? '');
+      if (field === 'preferences') {
+        setStep(2);
+        const messages: Record<string, string> = {
+          email: 'Enter a valid email address or leave it blank.', timezone: 'Enter a valid time zone, such as Asia/Kolkata.',
+          quietHours: 'Choose different start and end times, or clear both times.',
+          followUpDays: 'Enter a follow-up interval from 1 to 365 whole days.',
+          ghostAfterDays: 'Enter 1 to 365 whole days for inactivity, or leave it blank.',
+        };
+        setError(messages[String(issue?.path[1])] ?? 'Review your notification preferences.');
+      } else {
+        setStep(1);
+        const label = listFields.find(([key]) => key === field)?.[1];
+        setError(label ? `${label} can contain up to 100 entries of 240 characters each.` : 'Enter a nonnegative minimum pay amount and a three-letter currency code.');
+      }
+      return;
+    }
+    if (step === 1) {
+      setStep(2);
+      return;
+    }
+
+    locked.current = true;
+    setBusy(true);
+    let saved: ProfileData;
+    try {
+      const response = await api<unknown>(profile ? `/api/profiles/${encodeURIComponent(profile.id)}` : '/api/profiles', {
+        method: profile ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input.data),
+      });
+      saved = Profile.parse(response);
+    } catch (cause) {
+      setError(cause instanceof Error ? `Could not confirm the save. ${cause.message}` : 'Could not confirm the save. Check your connection and try again.');
+      locked.current = false;
+      setBusy(false);
+      return;
+    }
+    if (onSaved) {
+      locked.current = false;
+      setBusy(false);
+      onSaved(saved);
+    } else {
+      router.replace('/pipeline');
+      router.refresh();
+    }
+  }
+
+  return (
+    <form className={styles.editor} aria-labelledby={titleId} aria-busy={busy} noValidate onSubmit={submit}>
+      <header>
+        <p className={styles.progress}>{profile ? 'Edit profile' : 'Create profile'} · Step {step + 1} of {titles.length}</p>
+        <h2 ref={heading} tabIndex={-1} id={titleId}>{titles[step]}</h2>
+      </header>
+      <fieldset className={styles.panel} hidden={step !== 0} disabled={busy}>
+        <legend>Opportunity types</legend>
+        <div className={styles.options}>
+          {Opportunity.options.map(type => (
+            <label key={type}><input type="checkbox" checked={selected.includes(type)} onChange={event => {
+              const include = event.currentTarget.checked;
+              setSelected(previous => include ? [...previous, type] : previous.filter(value => value !== type));
+            }} />{opportunityLabels[type]}</label>
+          ))}
+        </div>
+        <Field label="Profile name"><input required maxLength={240} value={name} onChange={event => setCustomName(event.target.value)} /></Field>
+      </fieldset>
+      <fieldset className={styles.panel} hidden={step !== 1} disabled={busy}>
+        <legend>Matching preferences</legend>
+        <div className={styles.grid}>
+          {listFields.map(([key, label]) => (
+            <Field key={key} label={label} hint="Enter one per line."><textarea name={key} rows={3} defaultValue={profile?.[key].join('\n') ?? ''} /></Field>
+          ))}
+        </div>
+        <label><input name="remoteOnly" type="checkbox" defaultChecked={profile?.remoteOnly} />Remote opportunities only</label>
+        <fieldset><legend>Experience levels</legend><div className={styles.options}>
+          {Experience.options.map(level => <label key={level}><input type="checkbox" name="experience" value={level} defaultChecked={profile?.experience.includes(level)} />{level[0]?.toUpperCase()}{level.slice(1)}</label>)}
+        </div></fieldset>
+        <div className={styles.grid}>
+          <Field label="Minimum pay" hint="Leave blank for any amount."><input name="amount" type="number" min="0" step="any" defaultValue={profile?.minimumPay?.amount} /></Field>
+          <Field label="Currency"><input name="currency" maxLength={3} defaultValue={profile?.minimumPay?.currency ?? 'USD'} /></Field>
+          <Field label="Pay period"><select name="period" defaultValue={profile?.minimumPay?.period ?? 'year'}>
+            <option value="hour">Hourly</option><option value="month">Monthly</option><option value="year">Yearly</option><option value="total">Total</option>
+          </select></Field>
+        </div>
+      </fieldset>
+      <fieldset className={styles.panel} hidden={step !== 2} disabled={busy}>
+        <legend>Notification preferences</legend>
+        <Field label="Notification email" hint="Leave blank to turn off email notifications."><input name="email" type="email" autoComplete="email" defaultValue={prefs.email ?? ''} /></Field>
+        <div className={styles.grid}>
+          <Field label="Email frequency"><select name="frequency" defaultValue={prefs.frequency}>
+            <option value="instant">Instant</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
+          </select></Field>
+          <Field label="Time zone"><input name="timezone" defaultValue={prefs.timezone} placeholder="Asia/Kolkata" /></Field>
+          <Field label="Quiet hours start"><input type="time" name="start" defaultValue={prefs.quietHours?.start} /></Field>
+          <Field label="Quiet hours end"><input type="time" name="end" defaultValue={prefs.quietHours?.end} /></Field>
+          <Field label="Follow up after (days)"><input name="followUpDays" type="number" min="1" max="365" defaultValue={prefs.followUpDays} /></Field>
+          <Field label="Mark ghosted after (days)" hint="Leave blank to disable."><input name="ghostAfterDays" type="number" min="1" max="365" defaultValue={prefs.ghostAfterDays ?? ''} /></Field>
+        </div>
+      </fieldset>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <footer>
+        {step > 0 && <Button disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}>Back</Button>}
+        <Button type="submit" variant="primary" disabled={busy}>{step < 2 ? 'Continue' : busy ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</Button>
+      </footer>
+    </form>
+  );
+}

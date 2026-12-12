@@ -1,0 +1,131 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { z } from "zod";
+import { ArrowUpRight, CalendarDays, Clock3, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
+import { ApplicationDetail, Stage } from "@/contracts/types";
+import { api } from "@/client/api";
+import { StageIcon } from "@/client/stage-icon";
+import { Button, Dialog, ErrorState, LabeledSelect, LoadingState } from "@/ui/primitives";
+import { DetailsForm } from "./details-form";
+import { EventForm } from "./event-form";
+import styles from "./detail.module.css";
+
+type RecordDetail = z.infer<typeof ApplicationDetail>;
+type Event = RecordDetail["events"][number];
+type Panel = { kind: "details" } | { kind: "event"; event?: Event } | { kind: "delete"; event: Event };
+const actors = { user: "You", scheduler: "Scheduler", import: "Import" };
+const message = (error: unknown) => error instanceof Error ? error.message : "Please try again.";
+
+export function ApplicationDetailView({ id, timeZone }: { id: string; timeZone: string }) {
+  return <DetailRecord key={id} id={id} timeZone={timeZone} />;
+}
+
+function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
+  const route = "/api/applications/" + encodeURIComponent(id);
+  const [detail, setDetail] = useState<RecordDetail>();
+  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [busy, setBusy] = useState(false);
+  const locked = useRef(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const eventHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<unknown>(route, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setDetail(ApplicationDetail.parse(value));
+    }).catch(e => { if (!controller.signal.aborted) setLoadError(message(e)); });
+    return () => controller.abort();
+  }, [route, attempt]);
+  const format = (iso: string) => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+  function open(next: Panel, trigger: HTMLElement) {
+    opener.current = trigger; setError(""); setPanel(next);
+  }
+  async function mutate(path: string, method: string, body: unknown, success: string) {
+    if (locked.current) return;
+    locked.current = true; setBusy(true); setError(""); setStatus("");
+    try {
+      try {
+        await api(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) });
+        setStatus(success);
+      } catch (e) {
+        if (!(e && typeof e === "object" && "status" in e && e.status === 409)) {
+          setError(message(e)); return;
+        }
+        setError("This application changed elsewhere. Review the latest version before editing again.");
+      }
+      setPanel(null);
+      try { setDetail(ApplicationDetail.parse(await api(route))); }
+      catch (e) { setDetail(undefined); setLoadError("Could not refresh the application. " + message(e)); }
+    } finally { locked.current = false; setBusy(false); }
+  }
+
+  if (!detail) return loadError ? <ErrorState title="Could not load application" description={loadError}
+    onRetry={() => { setLoadError(""); setAttempt(a => a + 1); }} /> :
+    <div className={styles.columns}><LoadingState label="Loading application details" rows={7}/><LoadingState label="Loading timeline" rows={4}/></div>;
+  const { application, listing, events, history } = detail, { details } = application;
+  const sortedEvents = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  return <article className={styles.view}>
+    <header className={styles.header}><div className={styles.title}>
+      <p className={styles.company}>{listing.company}</p><h1>{listing.title}</h1>
+      <div className={styles.meta}>
+        {listing.location && <span><MapPin aria-hidden="true" />{listing.location}</span>}
+        {listing.remote && <span>Remote</span>}{listing.opportunity && <span>{listing.opportunity}</span>}
+        {listing.url && <a href={listing.url} target="_blank" rel="noreferrer">View listing <ArrowUpRight aria-hidden="true" /></a>}
+      </div>
+    </div><div className={styles.stage}><StageIcon stage={application.stage} />
+      <LabeledSelect label="Application stage" disabled={busy} value={application.stage} options={Stage.options.map(value => ({ value, label: value }))}
+        onValueChange={stage => { if (stage !== application.stage) void mutate(route + "/stage", "POST", { stage, expectedVersion: application.version }, "Moved to " + stage + "."); }} />
+    </div></header>
+    <div role="status" className={styles.status}>{status}</div>
+    {!panel && error && <p className={styles.error} role="alert">{error}</p>}
+    <div className={styles.columns}><div className={styles.sections}>
+      <section className={styles.card}><header><h2>Application details</h2>
+        <Button size="sm" disabled={busy} onClick={e => open({ kind: "details" }, e.currentTarget)}><Pencil aria-hidden="true" />Edit details</Button></header>
+        <div className={styles.facts}>
+          <div><h3>Resume version</h3><p>{details.resumeVersion ?? "No version recorded"}</p></div>
+          <div><h3>Compensation</h3><p>{details.pay ? details.pay.currency + " " + details.pay.amount.toLocaleString() + (details.pay.period === "total" ? " total" : " / " + details.pay.period) : "No amount recorded"}</p></div>
+        </div>
+        <div className={styles.block}><h3>Notes</h3><p className={styles.notes}>{details.notes || "No notes yet."}</p></div>
+        <div className={styles.block}><h3>Contacts</h3>{details.contacts.length ? <ul>{details.contacts.map((c,i) =>
+          <li key={i}><strong>{c.name}</strong>{c.referral && " · Referral"}{c.email && <> · <a href={"mailto:" + c.email}>{c.email}</a></>}</li>)}</ul> : <p>No contacts added.</p>}</div>
+        <div className={styles.block}><h3>Additional links</h3>{details.links.length ? <ul>{details.links.map((link,i) =>
+          <li key={i}><a href={link} target="_blank" rel="noreferrer">{link} <ArrowUpRight aria-hidden="true" /></a></li>)}</ul> : <p>No links added.</p>}</div>
+      </section>
+      <section className={styles.card}><header><h2 tabIndex={-1} ref={eventHeading}>Scheduled events</h2>
+        <Button size="sm" disabled={busy} onClick={e => open({ kind: "event" }, e.currentTarget)}><Plus aria-hidden="true" />Add event</Button></header>
+        {sortedEvents.length === 0 ? <p>No events scheduled.</p> : <ul className={styles.events}>{sortedEvents.map(ev =>
+          <li key={ev.id}><CalendarDays aria-hidden="true" /><div><strong>{ev.title}</strong><p className={styles.eventKind}>{ev.kind}</p>
+            <time dateTime={ev.startsAt}>{format(ev.startsAt)}</time>{ev.endsAt && <> – <time dateTime={ev.endsAt}>{format(ev.endsAt)}</time></>} · {timeZone}</div>
+            <div className={styles.actions}><Button size="sm" variant="quiet" disabled={busy} aria-label={"Edit " + ev.title}
+              onClick={e => open({ kind: "event", event: ev }, e.currentTarget)}><Pencil aria-hidden="true" /></Button>
+            <Button size="sm" variant="quiet" disabled={busy} aria-label={"Delete " + ev.title}
+              onClick={e => open({ kind: "delete", event: ev }, e.currentTarget)}><Trash2 aria-hidden="true" /></Button></div></li>)}</ul>}
+      </section>
+      {listing.description && <details className={styles.card}><summary>Listing description</summary><p className={styles.notes}>{listing.description}</p></details>}
+    </div>
+    <section className={styles.card}><header><h2><Clock3 aria-hidden="true" />Timeline</h2></header>
+      <ol className={styles.timeline}>{[...history].sort((a,b) => a.at.localeCompare(b.at)).map(t =>
+        <li key={t.id}><span className={styles.marker}><StageIcon stage={t.to} /></span><div>
+          <strong>{t.from ? t.from + " → " + t.to : "Created in " + t.to}</strong><p>{actors[t.actor]} · <time dateTime={t.at} title={t.at}>{format(t.at)} · {timeZone}</time></p>
+        </div></li>)}</ol>
+    </section></div>
+    <Dialog.Root open={!!panel} onOpenChange={value => { if (!value && !busy) { setPanel(null); setError(""); } }}>
+      {panel && <Dialog.Portal><Dialog.Overlay /><Dialog.Content className={styles.dialog}
+        onCloseAutoFocus={e => { e.preventDefault(); const target = opener.current; if (target?.isConnected) target.focus(); else eventHeading.current?.focus(); }}>
+        <Dialog.Title>{panel.kind === "details" ? "Edit application details" : panel.kind === "delete" ? "Delete event?" : panel.event ? "Edit event" : "Add event"}</Dialog.Title>
+        <Dialog.Description>{panel.kind === "delete" ? "Remove “" + panel.event.title + "” from this application and its calendar feed?" : listing.title + " · " + listing.company}</Dialog.Description>
+        {error && <p role="alert" className={styles.error}>{error}</p>}
+        {panel.kind === "details" && <DetailsForm initial={details} busy={busy} onCancel={() => setPanel(null)}
+          onSave={value => void mutate(route, "PATCH", { details: value, expectedVersion: application.version }, "Application details saved.")} />}
+        {panel.kind === "event" && <EventForm event={panel.event} timeZone={timeZone} busy={busy} onCancel={() => setPanel(null)}
+          onSave={value => void mutate(panel.event ? "/api/events/" + panel.event.id : route + "/events", panel.event ? "PUT" : "POST", value, "Event saved.")} />}
+        {panel.kind === "delete" && <div className={styles.footer}><Button disabled={busy} onClick={() => setPanel(null)}>Cancel</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void mutate("/api/events/" + panel.event.id, "DELETE", undefined, "Event deleted.")}>Delete event</Button></div>}
+      </Dialog.Content></Dialog.Portal>}
+    </Dialog.Root>
+  </article>;
+}
