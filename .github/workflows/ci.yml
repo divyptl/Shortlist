@@ -1,0 +1,43 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-results
+          path: test-results/
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Time a fresh installation
+        run: time docker compose up --build --wait
+      - run: curl -fsS http://127.0.0.1:3000/api/workspace | grep '"activeProfileId":null'
+      - run: docker compose exec -T shortlist npm run seed
+      - run: docker compose restart && docker compose up --wait
+      - run: curl -fsS http://127.0.0.1:3000/api/profiles | grep 'Summer internships'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down -v
