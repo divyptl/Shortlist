@@ -34,5 +34,6 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   }
   await page.setViewportSize({width:390,height:844});
   await page.goto("/pipeline");
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.getByRole("link",{name:"Software engineering intern"})).toBeAttached();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
