@@ -16,6 +16,7 @@ const typeOptions = [["", "Any type"], ["internship", "Internship"], ["full-time
 const postedOptions = [["", "Any time"], ["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
 const matchOptions = [["", "Any match"], ["70", "Good match (70+)"], ["85", "Great match (85+)"]] as const;
 const placeOptions = [["", "Remote or on-site"], ["remote", "Remote only"], ["onsite", "On-site only"]] as const;
+type CountryCount = { code: string; name: string; count: number };
 const skillOptions = [["", "Any skills"], ["most", "Most of my skills"], ["all", "All of my skills"]] as const;
 
 export function Discovery({ profileId, tracked, onSave, options }: {
@@ -34,6 +35,10 @@ export function Discovery({ profileId, tracked, onSave, options }: {
   const [notice, setNotice] = useState("");
   const loadingPage = useRef(false);
   const search = useRef<HTMLInputElement>(null);
+  const [countries, setCountries] = useState<CountryCount[]>([]);
+  useEffect(() => {
+    api<CountryCount[]>(`/api/listings?profileId=${encodeURIComponent(profileId)}&facet=countries`).then(setCountries).catch(() => setCountries([]));
+  }, [profileId, reload]);
 
   useEffect(() => {
     try {
@@ -111,7 +116,10 @@ export function Discovery({ profileId, tracked, onSave, options }: {
           onChange={event => setQuery(event.target.value)}/>{query && <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X/></button>}</span></label>
       {select("Type", filters.type, typeOptions, type => update({ type: type as JobFilterValues["type"] }))}
       {options.season && select("Season", filters.season, [["profile", options.season], ["", "Any season"]], season => update({ season: season as JobFilterValues["season"] }))}
-      {select("Location", filters.remote, placeOptions, remote => update({ remote: remote as JobFilterValues["remote"] }))}
+      {select("Country", filters.country, [["", "Any country"], ...countries.map(c => [c.code, `${c.name} (${c.count})`] as const),
+        ...(filters.country && !countries.some(c => c.code === filters.country) ? [[filters.country, filters.country] as const] : [])],
+        country => update({ country }))}
+      {select("Remote", filters.remote, placeOptions, remote => update({ remote: remote as JobFilterValues["remote"] }))}
       {select("Posted", filters.posted, postedOptions, posted => update({ posted: posted as JobFilterValues["posted"] }))}
       {select("Match", filters.minScore, matchOptions, minScore => update({ minScore: minScore as JobFilterValues["minScore"] }))}
       {select("Skills", filters.skills, skillOptions, skills => update({ skills: skills as JobFilterValues["skills"] }))}

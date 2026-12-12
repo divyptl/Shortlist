@@ -98,11 +98,11 @@ The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for
 
 ## Discovery and tracking
 
-Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills. Check the original posting for qualifications the vocabulary does not cover.
+Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, country, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills. Check the original posting for qualifications the vocabulary does not cover.
 
 Shortlist reads public job board APIs (Greenhouse, Lever, Ashby and the feeds below). Employers that only post on their own careers sites, such as Amazon, Google and Microsoft, can't be read automatically; **Search other job sites** at the bottom of Jobs links to their searches.
 
-After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and Adzuna for the profile's country and first role once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. It also adds the starter company boards that fit the profile's job types and regions. Jobs then checks them one at a time and shows the progress. When nothing has arrived yet, Jobs lists the sources with their state, **Add recommended company boards**, **Check now** and a link to Job sources. A source you paused stays paused.
+After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and Adzuna for the profile's country and first role once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. It also adds all of the starter company boards (about 80). Jobs then checks them one at a time and shows the progress. When nothing has arrived yet, Jobs lists the sources with their state, **Add recommended company boards**, **Check now** and a link to Job sources. A source you paused stays paused.
 
 In **Settings → Job sources** you can add company boards three ways. Shortlist reads the address on your device and never opens the careers page.
 

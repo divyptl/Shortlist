@@ -6,13 +6,14 @@ export const JobFilters = z.object({
   type: z.enum(["", "internship", "full-time", "part-time", "co-op", "research", "freelance"]),
   season: z.enum(["", "profile"]),
   remote: z.enum(["", "remote", "onsite"]),
+  country: z.string().regex(/^([A-Z]{2})?$/).default(""),
   posted: z.enum(["", "1", "7", "30"]),
   minScore: z.enum(["", "70", "85"]),
   skills: z.enum(["", "most", "all"]),
   hideTracked: z.boolean(),
 });
 export type JobFilterValues = z.infer<typeof JobFilters>;
-export const emptyJobFilters: JobFilterValues = { q: "", type: "", season: "", remote: "", posted: "", minScore: "", skills: "", hideTracked: false };
+export const emptyJobFilters: JobFilterValues = { q: "", type: "", season: "", remote: "", country: "", posted: "", minScore: "", skills: "", hideTracked: false };
 
 export function activeFilterCount(filters: JobFilterValues) {
   return Object.entries(filters).filter(([key, value]) => key !== "q" && value !== "" && value !== false).length + (filters.q.trim() ? 1 : 0);
@@ -25,6 +26,7 @@ export function filterQuery(filters: JobFilterValues, profileId: string, hasSeas
   if (filters.type) params.set("type", filters.type);
   if (filters.season && hasSeason) params.set("season", filters.season);
   if (filters.remote) params.set("remote", filters.remote);
+  if (filters.country) params.set("country", filters.country);
   if (filters.posted) params.set("postedWithinDays", filters.posted);
   if (filters.minScore) params.set("minScore", filters.minScore);
   if (filters.skills) params.set("skills", filters.skills);

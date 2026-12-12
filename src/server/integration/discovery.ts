@@ -4,7 +4,7 @@ import type { DiscoveryDefaults, Provider, SourceConfig } from "../../contracts/
 import { getDb, orm } from "../../db/client";
 import { sources } from "../../db/schema";
 import { createSource, getProfile, listSources, sourceKey } from "../data/profiles";
-import { filterStarters, profileRegions } from "../../features/settings/boards";
+import { starters } from "../../features/settings/boards";
 
 type Config = z.infer<typeof SourceConfig>;
 type Profile = ReturnType<typeof getProfile>;
@@ -35,8 +35,9 @@ export function discoveryDefaults(profile: Profile, env: Env = process.env) {
     const query = (profile.roles[0] ?? profile.keywords[0] ?? typeQuery[profile.opportunities[0]!]).slice(0, 240);
     configs.push({ provider: "adzuna", country, query });
   }
-  // Company boards that fit the profile's opportunity types and regions, so discovery starts with real employers.
-  for (const starter of filterStarters(profile.opportunities, profileRegions(profile.countries, profile.remoteOnly))) configs.push(starter.board);
+  // Every starter company board. Region tags are incomplete (many companies hire in more places than tagged), so matching
+  // and the Jobs country filter sort results instead of leaving boards out.
+  for (const starter of starters) configs.push(starter.board);
   return { configs, skipped };
 }
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Id, Instant, ListingInput, type ListingData, type ListingFilters } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { applications, listings, matches, origins, sources } from "../../db/schema";
-import { locationCountry } from "../../shared/countries";
+import { countryOptions, locationCountry } from "../../shared/countries";
 import { canonicalKey } from "../../sources";
 import { extractRequirements } from "../../sources/skill-taxonomy";
 import { DataError, required } from "./errors";
@@ -66,7 +66,12 @@ function filterConditions(profileId: string, filters: Filters) {
   if (filters.season === "profile") conditions.push(sql`exists (select 1 from json_each(${matches.reasons}) where value like 'season: matched%')`);
   if (filters.remote === "remote") conditions.push(eq(listings.remote, true));
   if (filters.remote === "onsite") conditions.push(sql`coalesce(${listings.remote}, 0) = 0`);
-  if (filters.country) conditions.push(eq(listings.country, filters.country));
+  if (filters.country) {
+    // Postings whose location lists several places often have no single country; match the country name in the text too.
+    const name = countryOptions.find(option => option.code === filters.country)?.name.toLocaleLowerCase();
+    conditions.push(name ? sql`(${listings.country} = ${filters.country} or (${listings.country} is null and lower(coalesce(${listings.location}, '')) like ${"%" + name + "%"}))`
+      : eq(listings.country, filters.country));
+  }
   if (filters.postedWithinDays) conditions.push(gte(matches.sortAt, new Date(Date.now() - filters.postedWithinDays * 86_400_000).toISOString()));
   if (filters.minScore) conditions.push(gte(matches.score, filters.minScore));
   if (filters.skills === "all" || filters.fullyMeetsRequirements) {
@@ -105,4 +110,13 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
   const last = data.at(-1);
   const nextCursor = last && rows.length > limit ? Buffer.from(JSON.stringify([last.match.score, last.match.sortAt, last.listing.id])).toString("base64url") : null;
   return { data, nextCursor, total };
+}
+
+/** Countries of the profile's open matches with how many jobs each has, most first. */
+export function listingCountries(profileId: string) {
+  getProfile(profileId);
+  return orm().select({ code: listings.country, count: sql<number>`count(*)` }).from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
+    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), sql`${listings.country} is not null`))
+    .groupBy(listings.country).orderBy(desc(sql`count(*)`)).all()
+    .map(row => ({ code: row.code!, name: countryOptions.find(option => option.code === row.code)?.name ?? row.code!, count: row.count }));
 }

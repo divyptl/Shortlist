@@ -62,7 +62,7 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await page.goto("/settings");
   await page.getByLabel("Paste a careers URL").fill("https://jobs.eu.lever.co/example");
   await expect(page.getByLabel("Company site")).toHaveValue("example");
-  await page.getByLabel("Boards, one per line").fill("jobs.ashbyhq.com/linear\nlever:palantir\nnot a board!");
+  await page.getByLabel("Boards, one per line").fill("jobs.ashbyhq.com/linear\nlever:exampleco\nnot a board!");
   await page.getByRole("button",{name:"Preview",exact:true}).click();
   await expect(page.getByRole("table",{name:"Board preview"}).getByRole("row")).toHaveCount(4);
   await page.getByRole("button",{name:"Add 2 boards",exact:true}).click();

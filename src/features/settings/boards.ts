@@ -174,6 +174,27 @@ export const starters: Starter[] = [
   { name: "Zoox", board: lv("zoox"), opportunities: intern, regions: ["north-america"] },
   { name: "Perplexity", board: ab("perplexity"), opportunities: intern, regions: ["north-america", "europe"] },
   { name: "Snowflake", board: ab("snowflake"), opportunities: intern, regions: ["north-america", "europe", "india"] },
+  // Added 2026-12-13: boards with open roles in India, internships or machine learning at review.
+  { name: "Rubrik", board: gh("rubrik"), opportunities: intern, regions: ["india", "north-america"] },
+  { name: "Zscaler", board: gh("zscaler"), opportunities: intern, regions: ["india", "north-america"] },
+  { name: "Glean", board: gh("gleanwork"), opportunities: intern, regions: ["india", "north-america"] },
+  { name: "Together AI", board: gh("togetherai"), opportunities: [...intern, "research"], regions: ["north-america", "india"] },
+  { name: "SambaNova", board: gh("sambanovasystems"), opportunities: [...intern, "research"], regions: ["north-america", "india"] },
+  { name: "HackerRank", board: gh("hackerrank"), opportunities: intern, regions: ["india"] },
+  { name: "Agoda", board: gh("agoda"), opportunities: intern, regions: ["asia-pacific", "india"] },
+  { name: "InMobi", board: gh("inmobi"), opportunities: intern, regions: ["india"] },
+  { name: "Netradyne", board: gh("netradyne"), opportunities: intern, regions: ["india", "north-america"] },
+  { name: "Fivetran", board: gh("fivetran"), opportunities: intern, regions: ["india", "north-america", "europe"] },
+  { name: "SingleStore", board: gh("singlestore"), opportunities: intern, regions: ["india", "north-america"] },
+  { name: "WorldQuant", board: gh("worldquant"), opportunities: [...intern, "research"], regions: ["india", "north-america", "asia-pacific"] },
+  { name: "Virtu Financial", board: gh("virtu"), opportunities: intern, regions: ["north-america", "europe"] },
+  { name: "Sierra", board: ab("sierra"), opportunities: intern, regions: ["north-america"] },
+  { name: "Harvey", board: ab("harvey"), opportunities: intern, regions: ["north-america", "europe", "india"] },
+  { name: "Fireworks AI", board: ab("fireworks"), opportunities: [...intern, "research"], regions: ["north-america"] },
+  { name: "Writer", board: ab("writer"), opportunities: intern, regions: ["north-america"] },
+  { name: "Baseten", board: ab("baseten"), opportunities: intern, regions: ["north-america"] },
+  { name: "Modal", board: ab("modal"), opportunities: intern, regions: ["north-america"] },
+  { name: "Deepgram", board: ab("deepgram"), opportunities: [...intern, "research"], regions: ["north-america", "remote"] },
 ];
 
 const regionCountries: Record<Exclude<StarterRegion, "remote">, string[]> = {
