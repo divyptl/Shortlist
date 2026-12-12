@@ -27,3 +27,20 @@ it("seeds one empty workspace and enforces timeline and event constraints in SQL
     db.close();
   }
 });
+it("adds country defaults to existing workspace data", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync(new URL("../../drizzle/0000_initial.sql", import.meta.url), "utf8"));
+    db.exec("INSERT INTO profiles VALUES ('old', '{\"name\":\"First\"}', '2025-01-01')");
+    db.exec("INSERT INTO listings (id,canonical_key,title,company,description,first_seen_at,last_seen_at) VALUES ('l','key','role','company','','2025-01-01','2025-01-01')");
+    db.exec("INSERT INTO matches (profile_id,listing_id,score,reasons,matched_at,sort_at) VALUES ('old','l',50,'[]','2025-01-01','2025-01-01')");
+    db.exec(readFileSync(new URL("../../drizzle/0001_listing_country.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("../../drizzle/0002_reflective_raza.sql", import.meta.url), "utf8"));
+    expect(JSON.parse(db.prepare("SELECT settings FROM profiles").get()?.settings as string)).toMatchObject({
+      name: "First", countries: [], skills: [], graduationYear: null,
+    });
+    expect(db.prepare("SELECT country FROM listings").get()?.country).toBeNull();
+    expect(db.prepare("SELECT requirements FROM listings").get()?.requirements).toBe("[]");
+    expect(db.prepare("SELECT fit FROM matches").get()?.fit).toBe('{"met":[],"missing":[],"total":0}');
+  } finally { db.close(); }
+});

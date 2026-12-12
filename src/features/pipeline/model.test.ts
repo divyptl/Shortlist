@@ -7,7 +7,7 @@ function row(id: string, company: string, stage: Row["application"]["stage"]): R
   return {
     application: { id, profileId: "profile", listingId: id, stage, version: 0, movedAt: stamp, createdAt: stamp,
       details: { notes: "", contacts: [], resumeVersion: null, pay: null, links: [] } },
-    listing: { id, title: "Product engineer", company, description: "", location: "New York", opportunity: null, experience: null,
+    listing: { id, title: "Product engineer", company, description: "", location: "New York", country: "US", opportunity: null, experience: null, requirements: [],
       remote: null, pay: null, url: null, postedAt: null, firstSeenAt: stamp, lastSeenAt: stamp, closedAt: null },
     events: [], history: [],
   };

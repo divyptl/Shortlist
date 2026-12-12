@@ -22,6 +22,11 @@
 .card .notes { white-space: pre-wrap; }
 .card > summary + p { margin-top: var(--space-4); }
 .facts, .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: var(--space-4); }
+.skillFit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.skillFit h3 { margin: 0 0 var(--space-2); color: var(--secondary); font-size: var(--type-caption); font-weight: 550; }
+.skillFit ul { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.skillFit li { padding: var(--space-1) var(--space-2); color: var(--text); background: var(--raised); border: var(--hairline) solid var(--line); border-radius: 99px; font-size: var(--type-caption); }
+.skillFit p { font-size: var(--type-caption); }
 .block { border-top: var(--hairline) solid var(--line); margin-top: var(--space-4); padding-top: var(--space-4); }
 .block li + li, .events li + li { margin-top: var(--space-3); }
 .events li { display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: var(--space-2); }

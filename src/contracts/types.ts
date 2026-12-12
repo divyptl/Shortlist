@@ -1,3 +1,4 @@
+import { countryCodes } from "../shared/countries";
 import { z } from "zod";
 
 export const Stage = z.enum(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer", "Accepted", "Rejected", "Ghosted", "Withdrawn"]);
@@ -27,10 +28,11 @@ export const Preferences = z.strictObject({
   ghostAfterDays: z.int().min(1).max(365).nullable(),
   followUpDays: z.int().min(1).max(365),
 });
+export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
 export const ProfileInput = z.strictObject({
   name: label, opportunities: z.array(Opportunity).min(1).max(6).refine(v => new Set(v).size === v.length),
-  roles: labels, keywords: labels, locations: labels, remoteOnly: z.boolean(),
-  experience: z.array(Experience).max(5), companies: labels, minimumPay: Money.nullable(),
+  roles: labels, keywords: labels, locations: labels, countries: z.array(Country).max(countryCodes.length).refine(codes => new Set(codes).size === codes.length).default([]), remoteOnly: z.boolean(),
+  experience: z.array(Experience).max(5), companies: labels, skills: labels.default([]), graduationYear: z.int().min(1900).max(2200).nullable().default(null), minimumPay: Money.nullable(),
   preferences: Preferences,
 });
 export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
@@ -45,8 +47,8 @@ export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("adzuna"), country: z.string().regex(/^[a-z]{2}$/), query: label }),
 ]);
 export const ListingInput = z.strictObject({
-  title: label, company: label, location: label.nullable(), remote: z.boolean().nullable(),
-  opportunity: Opportunity.nullable(), experience: Experience.nullable(),
+  title: label, company: label, location: label.nullable(), country: Country.nullable().default(null), remote: z.boolean().nullable(),
+  opportunity: Opportunity.nullable(), experience: Experience.nullable(), requirements: labels.default([]),
   description: z.string().max(100000), url: WebUrl.nullable(), pay: Money.nullable(),
   postedAt: Instant.nullable(),
 });
@@ -54,7 +56,8 @@ export const Candidate = ListingInput.extend({ externalId: label, url: WebUrl })
 export const Listing = ListingInput.extend({
   id: Id, firstSeenAt: Instant, lastSeenAt: Instant, closedAt: Instant.nullable(),
 });
-export const Match = z.strictObject({ score: z.int().min(0).max(100), reasons: labels });
+export const SkillFit = z.strictObject({ met: labels.default([]), missing: labels.default([]), total: z.int().nonnegative().default(0) });
+export const Match = z.strictObject({ score: z.int().min(0).max(100), reasons: labels, fit: SkillFit.default({ met: [], missing: [], total: 0 }) });
 const count = z.int().nonnegative();
 export const SourcePatch = z.strictObject({ enabled: z.boolean() });
 const SourceRecord = SourcePatch.extend({ id: Id, config: SourceConfig });
@@ -106,7 +109,7 @@ export const EventInput = z.strictObject({
 }).refine(e => !e.endsAt || Date.parse(e.endsAt) > Date.parse(e.startsAt), "End must follow start.");
 export const CalendarEvent = EventInput.safeExtend({ id: Id, applicationId: Id });
 export const ApplicationDetail = z.strictObject({
-  application: Application, listing: Listing, events: z.array(CalendarEvent), history: z.array(Transition),
+  application: Application, listing: Listing, match: Match.optional(), events: z.array(CalendarEvent), history: z.array(Transition),
 });
 export const Dashboard = z.strictObject({
   funnel: z.array(z.strictObject({ stage: Stage, count })).max(Stage.options.length),

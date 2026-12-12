@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
-import type { AddApplication, EditApplication, EventInput, MoveStage } from "../../contracts/types";
+import { AddApplication, type EditApplication, type EventInput, type MoveStage } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
-import { applications, events, listings, transitions } from "../../db/schema";
+import { applications, events, listings, matches, transitions } from "../../db/schema";
 import { DataError, required } from "./errors";
 import { createListing, getListing, unpackListing } from "./listings";
 import { getProfile } from "./profiles";
 
 export const getApplication = (id: string) => required(orm().select().from(applications).where(eq(applications.id, id)).get(), "Application");
 
-export function createApplication(input: z.infer<typeof AddApplication>) {
+export function createApplication(raw: z.input<typeof AddApplication>) {
+  const input = AddApplication.parse(raw);
   return getDb().transaction(() => {
     getProfile(input.profileId);
     const listing = typeof input.listing === "string" ? getListing(input.listing) : createListing(input.listing);
@@ -53,7 +54,9 @@ export function moveApplication(id: string, input: z.infer<typeof MoveStage>, ac
 
 export function applicationDetail(id: string) {
   const application = getApplication(id);
-  return { application, listing: getListing(application.listingId),
+  const matched = orm().select({ score: matches.score, reasons: matches.reasons, fit: matches.fit }).from(matches)
+    .where(sql`${matches.profileId} = ${application.profileId} and ${matches.listingId} = ${application.listingId}`).get();
+  return { application, listing: getListing(application.listingId), match: matched ?? undefined,
     events: orm().select().from(events).where(eq(events.applicationId, id)).orderBy(events.startsAt, events.id).all(),
     history: orm().select().from(transitions).where(eq(transitions.applicationId, id)).orderBy(transitions.at, sql`rowid`).all() };
 }

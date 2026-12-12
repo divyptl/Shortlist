@@ -73,4 +73,21 @@ describe("workspace persistence", () => {
       expect(report.funnel.find(row => row.stage === "Online Assessment")?.count).toBe(0);
     } finally { vi.useRealTimers(); }
   });
+
+  it("persists skill preferences, computes both fit directions, and filters full fits before paging", () => {
+    const profile = saveProfile({ ...settings, name: "Skill fit", skills: ["JS", "React"], graduationYear: 2027 });
+    const requiredListing = createListing({ ...vacancy, url: null, title: "Frontend engineer", requirements: ["React", "TypeScript"] });
+    const noRequirements = createListing({ ...vacancy, url: null, title: "Generalist", requirements: [] });
+    const partial = listMatches(profile.id, null, 20).data.find(row => row.listing.id === requiredListing.id);
+    expect(partial?.match.fit).toEqual({ met: ["React"], missing: ["TypeScript"], total: 2 });
+    expect(listMatches(profile.id, null, 20, true).data).toEqual([]);
+
+    saveProfile({ ...settings, name: profile.name, skills: ["React", "TypeScript"], graduationYear: 2027 }, profile.id);
+    const full = listMatches(profile.id, null, 20, true).data;
+    expect(full.map(row => row.listing.id)).toEqual([requiredListing.id]);
+    expect(full[0]?.match.fit).toEqual({ met: ["React", "TypeScript"], missing: [], total: 2 });
+    const application = createApplication({ profileId: profile.id, listing: requiredListing.id });
+    expect(applicationDetail(application.id).match?.fit).toEqual({ met: ["React", "TypeScript"], missing: [], total: 2 });
+    expect(listMatches(profile.id, null, 20, true).data.some(row => row.listing.id === noRequirements.id)).toBe(false);
+  });
 });

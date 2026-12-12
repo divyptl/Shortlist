@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { detectBoard, starterBoards } from "./boards";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDownToLine, CalendarDays, Check, Copy, KeyRound, Mail, Plus, RefreshCw, Upload } from "lucide-react";
@@ -34,7 +35,7 @@ function sourceLabel(source: SourceStatusData): string {
   return `${config.provider[0]?.toUpperCase()}${config.provider.slice(1)} · ${config.slug}${config.provider === "lever" ? ` · ${config.region.toUpperCase()}` : ""}`;
 }
 
-export function Settings({ profile }: { profile: ProfileData }) {
+export function Settings({ profile, mailConfigured }: { profile: ProfileData; mailConfigured:boolean }) {
   const router = useRouter();
   const [currentProfile, setCurrentProfile] = React.useState(profile);
   const [sources, setSources] = React.useState<SourceCollection>([]);
@@ -42,9 +43,16 @@ export function Settings({ profile }: { profile: ProfileData }) {
   const [sourceError, setSourceError] = React.useState("");
   const [workingSource, setWorkingSource] = React.useState<string | null>(null);
   const [provider, setProvider] = React.useState<Provider>("greenhouse");
+  const [boardUrl,setBoardUrl]=React.useState("");
+  function selectBoard(url:string) {
+    setBoardUrl(url);
+    const board=detectBoard(url);
+    if(board){setProvider(board.provider);setSlug(board.slug);setRegion(board.region);}
+  }
   const [slug, setSlug] = React.useState("");
   const [region, setRegion] = React.useState<"global" | "eu">("global");
-  const [country, setCountry] = React.useState("us");
+  const [countryOverride, setCountry] = React.useState<string | null>(null);
+  const country = countryOverride ?? currentProfile.countries[0]?.toLowerCase() ?? "us";
   const [query, setQuery] = React.useState("");
   const [notice, setNotice] = React.useState("");
   const [testPending, setTestPending] = React.useState(false);
@@ -70,12 +78,13 @@ export function Settings({ profile }: { profile: ProfileData }) {
 
   async function addSource(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (boardUrl && !detectBoard(boardUrl)) { setSourceError("Use a supported board URL or clear the field to configure a source manually."); return; }
     const config = buildConfig(provider, slug, region, country, query);
     if (!config) { setSourceError("Complete the required source details first."); return; }
     setWorkingSource("new"); setSourceError(""); setNotice("");
     try {
       await api<SourceStatusData>("/api/sources", { method: "POST", body: JSON.stringify(config) });
-      setSlug(""); setQuery(""); setNotice("Source added. Enable it when you’re ready to discover listings.");
+      setSlug(""); setBoardUrl(""); setQuery(""); setNotice("Source added. Scheduled sync is enabled.");
       await refreshSources();
     } catch (error) { setSourceError(message(error)); }
     finally { setWorkingSource(null); }
@@ -167,7 +176,10 @@ export function Settings({ profile }: { profile: ProfileData }) {
           )}
           <form className="settings-add-source" onSubmit={(event) => void addSource(event)}>
             <h4>Add a source</h4>
-            <LabeledSelect label="Provider" value={provider} onValueChange={(value) => setProvider(value as Provider)} options={providers} />
+            <Field label="Paste a careers URL"><input type="url" value={boardUrl} onChange={e=>selectBoard(e.target.value)} /></Field>
+            {boardUrl && <p role="status">{detectBoard(boardUrl) ? "Board detected. Review and add below." : "Enter a Greenhouse, Lever or Ashby board URL."}</p>}
+            <div aria-label="Starter boards">{starterBoards.map(([name,url])=><Button size="sm" key={url} onClick={()=>selectBoard(url)}>{name}</Button>)}</div>
+            <LabeledSelect label="Provider" value={provider} onValueChange={(value) => { setBoardUrl(""); setProvider(value as Provider); }} options={providers} />
             {(provider === "greenhouse" || provider === "lever" || provider === "ashby") && <Field label={provider === "lever" ? "Company site" : "Board name"} hint="Use the provider board name or site token."><input required maxLength={120} value={slug} onChange={(event) => setSlug(event.target.value)} /></Field>}
             {provider === "lever" && <LabeledSelect label="Lever region" value={region} onValueChange={(value) => setRegion(value as "global" | "eu")} options={[{value:"global",label:"Global"},{value:"eu",label:"Europe"}]} />}
             {provider === "adzuna" && <><Field label="Country code" hint="Two lowercase letters, such as us or gb."><input required pattern="[a-z]{2}" maxLength={2} value={country} onChange={(event) => setCountry(event.target.value.toLowerCase())} /></Field><Field label="Search query"><input required maxLength={240} value={query} onChange={(event) => setQuery(event.target.value)} /></Field></>}
@@ -180,7 +192,7 @@ export function Settings({ profile }: { profile: ProfileData }) {
 
       <section className="settings-section" aria-labelledby="notification-settings-title">
         <div className="settings-section-heading"><div><h3 id="notification-settings-title">Notifications</h3><p>Set a recipient and delivery preferences in the profile editor above.</p></div></div>
-        <div className="settings-panel settings-action-row"><div className="settings-action-icon"><Mail aria-hidden="true" /></div><div className="settings-action-copy"><strong>Send a test email</strong><span>{currentProfile.preferences.email ?? "Add an email address to this profile before testing."}</span></div><Button onClick={() => void sendTestEmail()} disabled={testPending || !currentProfile.preferences.email}>{testPending ? "Sending…" : "Send test"}</Button></div>
+        <div className="settings-panel settings-action-row"><div className="settings-action-icon"><Mail aria-hidden="true" /></div><div className="settings-action-copy">{!mailConfigured && <p><strong>Email not configured</strong> <a href="https://github.com/divyptl/shortlist-tracker/blob/main/README.md#set-up-gmail">Set up Gmail</a></p>}<strong>Send a test email</strong><span>{currentProfile.preferences.email ?? "Add an email address to this profile before testing."}</span></div><Button onClick={() => void sendTestEmail()} disabled={testPending || !mailConfigured || !currentProfile.preferences.email}>{testPending ? "Sending…" : "Send test"}</Button></div>
       </section>
 
       <section className="settings-section" aria-labelledby="calendar-settings-title">

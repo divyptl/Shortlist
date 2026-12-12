@@ -6,6 +6,7 @@ import { createApplication } from "../data/applications";
 import { handleImport, handleExport } from "./portability";
 import { authorize, session } from "./auth";
 import { syncSource } from "./sync";
+import phase4Backup from "./fixtures/phase4-backup.json";
 
 const state = globalThis as typeof globalThis & { shortlistDatabase?: ReturnType<typeof openDb> };
 beforeEach(() => { state.shortlistDatabase = openDb(":memory:"); });
@@ -21,6 +22,15 @@ function upload(format: string, mode: string, text: string) {
   form.set("mode", mode);
   return handleImport(new Request("http://localhost/api/import", { method: "POST", body: form }));
 }
+it("imports a version-1 backup produced by the Phase 4 release", async () => {
+  const body = JSON.stringify(phase4Backup);
+  expect((await (await upload("json","preview",body)).json()).data.issueCount).toBe(0);
+  expect((await upload("json","apply",body)).status).toBe(200);
+  const restored = await (await handleExport(new Request("http://localhost/api/export"))).json();
+  expect(restored.profiles[0].id).toBe(phase4Backup.profiles[0]!.id);
+  expect(restored.applications).toEqual(phase4Backup.applications);
+  expect((await (await upload("json","apply",body)).json()).data.toInsert).toBe(0);
+});
 it.each(["csv", "json"])("previews, restores and repeats a %s import", async format => {
   const p = profile();
   createApplication({ profileId: p.id, stage: "Saved", listing: { title: "=Example", company: "Lab",

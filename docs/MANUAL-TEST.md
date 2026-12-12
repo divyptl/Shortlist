@@ -1,0 +1,18 @@
+# 20-minute acceptance walkthrough
+
+Use a disposable workspace and a fictional contact. Start the app using the README. For mailbox verification, configure SMTP or Resend first. For repeatable region and fit results when live postings change, run the mocked adapter and scoring tests with `npm test`.
+
+| Minutes | Actions and expected results |
+| --- | --- |
+| 0–2 | Create an internship profile. Check the time-zone country suggestion, search for and select India, then remove the suggestion if different. Enter a role, Python and SQL as skills, a graduation year, and a recipient. Complete onboarding. In empty Discovery, follow Open Job sources. Reopen the profile in Settings and confirm the saved values. |
+| 2–4 | Press N, enter a fictional company and role, and save. Add a second application by pasting a Simplify or Wellfound link. Confirm the detected platform, complete the form and open the application. Paste the same URL once more and confirm it finds the local listing. |
+| 4–7 | Start at Saved. With the mouse use drag or the card menu to move through Applied, Online Assessment, Interviewing and Offer. Open detail, Tab to Application stage, and use the arrow keys and Enter to move through Accepted, Rejected, Ghosted and Withdrawn. Reopen at Saved. Repeat the circuit with the other input method. Verify chronological timestamps and a single entry per actual move. |
+| 7–9 | Edit notes, contact/referral, resume version and compensation. Add a deadline, interview and assessment, edit one time, then delete one event. Refresh and confirm persisted values in the profile time zone. |
+| 9–11 | Switch to Table, sort by role and last movement, filter by stage and company, and save the view. Reload, reapply the saved filters, then clear them. Create a second profile in Settings, switch between the two, and verify the saved view and applications are scoped to their profile. |
+| 11–14 | In Settings open Job sources. Pick a starter or paste a supported careers URL. Add and sync the board. Add a deliberately nonexistent Greenhouse board, sync it and check its last error and cooldown alongside the healthy source. In Discovery inspect attribution, preference score, met and missing skills. Use Fully meets requirements, then disable it. Compare a known outside-country role, an unknown country and a matching country. Edit the profile skills, save, and verify the requirement counts update. Search shortcuts should open the provider in another tab. |
+| 14–16 | Open Dashboard and verify stage counts, response numerator and denominator, and weekly counts against the timeline. In Settings send a test email and check the actual inbox. With mail configuration removed and the server restarted, check for the Gmail setup link. |
+| 16–17 | Generate the calendar URL, open it in a reachable calendar client and verify the remaining events. Rotate the URL and confirm the old one returns 404. |
+| 17–18 | Export both JSON and CSV. Preview the JSON, then apply it again and check unchanged counts. Import it into an empty disposable workspace and compare application history and events. Preview the CSV and inspect its application fields. |
+| 18–20 | Set TRACKER_PASSWORD and restart. Open a private browser window, confirm the login gate, then sign in and verify the same records. At 390px wide test the drawer, board horizontal scrolling and stage menu. Restart again and confirm profiles, notes and stage history persist. |
+
+For external-feed failures note the provider, board, last successful sync and retry time. For mail issues record provider acceptance and inbox arrival separately. Keep private addresses, calendar tokens, application data and passwords out of bug reports.

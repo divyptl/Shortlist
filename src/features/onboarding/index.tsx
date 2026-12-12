@@ -7,6 +7,8 @@ import { api } from '@/client/api';
 import { Experience, Opportunity, Profile, ProfileInput, type ProfileData } from '@/contracts/types';
 import { defaultPreferences } from '@/shared/preferences';
 import { Button, Field } from '@/ui/primitives';
+import { CountryPicker } from './countries';
+import { timezoneCountry } from '@/shared/timezone-country';
 import styles from './editor.module.css';
 
 export type { ProfileData } from '@/contracts/types';
@@ -45,6 +47,13 @@ function EditorForm({ profile, onSaved }: Props) {
   const [prefs] = useState(() => profile?.preferences ?? defaultPreferences(Intl.DateTimeFormat().resolvedOptions().timeZone));
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<OpportunityType[]>(profile?.opportunities ?? []);
+  const [countries, setCountries] = useState<string[]>(profile?.countries ?? []);
+  useEffect(() => {
+    if (!profile) {
+      const guess = timezoneCountry(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      if (guess) setCountries([guess]);
+    }
+  }, [profile]);
   const [customName, setCustomName] = useState<string | undefined>(profile?.name);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,10 +86,12 @@ function EditorForm({ profile, onSaved }: Props) {
       return [key, values];
     }));
     const amount = optionalNumber(text(data, 'amount'));
+    const graduationYear = optionalNumber(text(data, 'graduationYear'));
     const start = text(data, 'start');
     const end = text(data, 'end');
     const input = ProfileInput.safeParse({
-      ...lists, name, opportunities: selected, experience: data.getAll('experience'),
+      ...lists, name, countries, opportunities: selected, experience: data.getAll('experience'),
+      skills: String(data.get('skills') ?? '').split(/\r?\n/).map(skill => skill.trim()).filter(Boolean), graduationYear,
       remoteOnly: data.has('remoteOnly'),
       minimumPay: amount === null ? null : { amount, currency: text(data, 'currency').toUpperCase(), period: text(data, 'period') },
       preferences: step === 1 ? prefs : {
@@ -161,7 +172,10 @@ function EditorForm({ profile, onSaved }: Props) {
           {listFields.map(([key, label]) => (
             <Field key={key} label={label} hint="Enter one per line."><textarea name={key} rows={3} defaultValue={profile?.[key].join('\n') ?? ''} /></Field>
           ))}
+          <Field label="Skills" hint="Enter one per line. Use skill names such as Python, React, or SQL."><textarea name="skills" rows={4} defaultValue={profile?.skills.join('\n') ?? ''} /></Field>
+          <Field label="Expected graduation year" hint="Optional. Leave blank if this does not apply."><input name="graduationYear" type="number" min="1900" max="2200" step="1" defaultValue={profile?.graduationYear ?? ''} /></Field>
         </div>
+        <CountryPicker values={countries} onChange={setCountries}/>
         <label><input name="remoteOnly" type="checkbox" defaultChecked={profile?.remoteOnly} />Remote opportunities only</label>
         <fieldset><legend>Experience levels</legend><div className={styles.options}>
           {Experience.options.map(level => <label key={level}><input type="checkbox" name="experience" value={level} defaultChecked={profile?.experience.includes(level)} />{level[0]?.toUpperCase()}{level.slice(1)}</label>)}

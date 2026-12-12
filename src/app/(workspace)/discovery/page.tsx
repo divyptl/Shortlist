@@ -1,6 +1,7 @@
+import { SearchShortcuts } from "@/features/pipeline/shortcuts";
 import { Pipeline } from "@/features/pipeline";
 import { activeProfile } from "../../access";
 export default async function Page() {
  const profile=await activeProfile();
- return <Pipeline key={profile.id} profileId={profile.id} view="discovery" add={false}/>;
+ return <><SearchShortcuts role={profile.roles[0] ?? profile.keywords[0]} country={profile.countries[0]}/><Pipeline key={profile.id} profileId={profile.id} view="discovery" add={false}/></>;
 }

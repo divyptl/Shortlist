@@ -3,12 +3,12 @@ import { eq } from "drizzle-orm";
 import type { z } from "zod";
 import { getDb, orm } from "../../db/client";
 import { profiles, workspace, sources } from "../../db/schema";
-import type { ProfileInput, SourceConfig } from "../../contracts/types";
+import { ProfileInput, type SourceConfig } from "../../contracts/types";
 import { DataError, required } from "./errors";
 import { rebuildProfileMatches } from "./matching";
 
 function unpackProfile(row: typeof profiles.$inferSelect) {
-  return { ...row.settings, id: row.id, createdAt: row.createdAt };
+  return { ...ProfileInput.parse(row.settings), id: row.id, createdAt: row.createdAt };
 }
 
 export const listProfiles = () => orm().select().from(profiles).orderBy(profiles.createdAt, profiles.id).all().map(unpackProfile);
@@ -23,7 +23,8 @@ export function selectProfile(id: string) {
   }).immediate();
 }
 
-export function saveProfile(settings: z.infer<typeof ProfileInput>, id?: string) {
+export function saveProfile(input: z.input<typeof ProfileInput>, id?: string) {
+  const settings = ProfileInput.parse(input);
   return getDb().transaction(() => {
     const profileId = id ?? randomUUID();
     if (id) {

@@ -13,9 +13,9 @@ async function collect(provider: "greenhouse" | "lever" | "ashby" | "remotive" |
 
 describe("provider adapters", () => {
   it("maps Greenhouse jobs using its fixed API origin", async () => {
-    const fetch = vi.fn(async (input: RequestInfo | URL) => { expect(String(input)).toBe("https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"); return response({ jobs: [{ id: 17, title: "Software Engineer Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/17", company: { name: "Acme" }, location: { name: "Remote" }, content: "<p>Build &amp; ship</p>", updated_at: "2026-01-02T00:00:00Z" }] }); });
+    const fetch = vi.fn(async (input: RequestInfo | URL) => { expect(String(input)).toBe("https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"); return response({ jobs: [{ id: 17, title: "Software Engineer Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/17", company: { name: "Acme" }, location: { name: "Remote", countryCode: "US" }, content: "<p>Build with React, TypeScript and AWS</p>", updated_at: "2026-01-02T00:00:00Z" }] }); });
     const [row] = await collect("greenhouse", {provider:"greenhouse",slug:"acme"}, fetch);
-    expect(row).toMatchObject({externalId:"greenhouse:17", opportunity:"internship", remote:true, description:"Build & ship", postedAt:"2026-01-02T00:00:00.000Z"});
+    expect(row).toMatchObject({externalId:"greenhouse:17", opportunity:"internship", remote:true, country:"US", requirements:["AWS","React","TypeScript"], description:"Build with React, TypeScript and AWS", postedAt:"2026-01-02T00:00:00.000Z"});
   });
   it("maps Lever commitment and follows bounded offset pagination", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -40,7 +40,7 @@ describe("provider adapters", () => {
   it("maps Adzuna redirect, currency, date, and credentials", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => { void input; return response({results:[{id:"x",title:"Engineer",redirect_url:"https://www.adzuna.com/land/ad/x",company:{display_name:"Co"},location:{display_name:"London"},salary_min:50000,salary_max:70000,created:"2026-01-01T00:00:00Z",contract_time:"full_time"}]}); });
     const [row] = await collect("adzuna", {provider:"adzuna",country:"gb",query:"engineer"}, fetch, {appId:"id",appKey:"secret"});
-    expect(row).toMatchObject({externalId:"adzuna:x",pay:{amount:60000,currency:"GBP",period:"year"},postedAt:"2026-01-01T00:00:00.000Z"});
+    expect(row).toMatchObject({externalId:"adzuna:x",country:"GB",pay:{amount:60000,currency:"GBP",period:"year"},postedAt:"2026-01-01T00:00:00.000Z"});
     const url = new URL(String(fetch.mock.calls[0]?.[0])); expect(url.origin).toBe("https://api.adzuna.com"); expect(url.searchParams.get("app_key")).toBe("secret");
   });
   it("maps Arbeitnow epoch seconds and validates next-page origin", async () => {

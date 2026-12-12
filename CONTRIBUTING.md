@@ -13,6 +13,8 @@ Use Node 24, run `npm ci`, and start the workspace with `npm run dev`. Use ficti
 
 ## Before opening a pull request
 
+For repository-backed feeds, check the upstream LICENSE and data-specific terms before ingestion. Both SimplifyJobs repositories currently ship as shortcuts because neither default branch publishes a reuse license. If permission changes, validate real fixtures with Zod, enforce host and byte limits, handle ETags and polling intervals, and test 304 responses, active/visible filtering and attribution with mocked fetch. Populate normalized countries and skill requirements using the bundled matchers.
+
 Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`. Install Chromium with `npx playwright install chromium`, then run `npm run test:e2e`. The browser test starts its own production server and TLS SMTP inbox on loopback ports 38463 and 38464 and uses a temporary SQLite database.
 
 Describe the change and verification in the PR. Include migration and compatibility details for changes to persisted data.

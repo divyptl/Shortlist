@@ -23,7 +23,8 @@ export const listingsGet = endpoint((_, __, query) => {
   const profileId = Id.parse(query.get("profileId"));
   if (query.has("url")) return data(lookupListing(profileId, WebUrl.parse(query.get("url"))));
   const limit = z.coerce.number().int().min(1).max(200).parse(query.get("limit") ?? 50);
-  return Response.json(listMatches(profileId, query.get("cursor"), limit));
+  const fullyMeetsRequirements = query.get("fullyMeetsRequirements") === "true";
+  return Response.json(listMatches(profileId, query.get("cursor"), limit, fullyMeetsRequirements));
 });
 export const listingsPost = endpoint(async req => data(createListing(await parse(ListingInput, req)), 201));
 export const appsGet = endpoint((_, __, q) => data(listApplications(Id.parse(q.get("profileId")))));

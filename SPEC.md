@@ -45,6 +45,16 @@ Score from 0 to 100 using configured criteria only. Weights are role 30, type 20
 
 ## Notifications and privacy
 
+### Region, requirements and link discovery
+
+ProfileInput accepts countries (unique uppercase ISO 3166-1 alpha-2 codes, default empty), skills (labels, default empty), and graduationYear (nullable, default null). These fields live with the other profile settings in SQLite JSON. The shared profile editor guesses a country from a browser time zone on creation. Existing profiles retain their saved choices. Adzuna configuration initially uses the first selected country in lowercase, with US as the fallback.
+
+Listing country defaults to null and requirements defaults to an empty list. Source normalization prefers structured country information and unambiguous location names. Country uses the existing location weight. A known outside-country listing caps preference fit at 49 unless remote work is allowed for that listing. Unknown country gets half location credit with an explanation. Skills and graduation year do not change preference weights.
+
+The independent requirement fit contains met and missing skill labels and their total. A deterministic bundled taxonomy normalizes aliases in listing text and profile skills. The UI displays detected skill evidence, and the fully-meets filter requires at least one identified requirement. Graduation year is stored for reference. A zero requirement count means there is insufficient skill evidence. Additive defaults, Drizzle migrations and a real Phase 4 export fixture maintain version-1 backup compatibility.
+
+Settings interprets supported careers URLs locally. Selecting a starter fills the source form, and adding it enables polling. Discovery search shortcuts open the platform's own search in a separate tab. A pasted listing URL supplies its platform label by hostname, including recognized subdomains. The application does not fetch shortcut destinations. The Summer2027-Internships and New-Grad-Positions repositories both expose active and is_visible flags on the dev branch. Neither default branch published a reuse license at review, so both are attributed outbound shortcuts only.
+
 Run a minute tick with a renewable SQLite lease. Persist a unique delivery key built from profile, rule, subject and occurrence (including revised event time or movement). Claim due work transactionally, send outside the transaction, and record success or retry with capped backoff. Recheck quiet hours, current recipient, stage and event time before sending. SMTP may accept mail just before a crash, so retries can occasionally duplicate a message. Reuse a stable Message-ID. Collapse missed reminders to the most recent relevant one on startup.
 
 Instant listing alerts use the next eligible tick. Send daily digests at 09:00 local and weekly digests Mondays at 09:00. Quiet hours are half-open and may cross midnight. Defer to the next permitted local time. An unset email disables email. Deadline reminders are due 7, 3 and 1 local calendar days before the deadline. Interviews and assessments get a 24-hour reminder. Follow up once per movement after 14 days by default. Weekly summaries include new applications, responses and upcoming events. Combine summaries and weekly discovery for the same recipient/profile when due together.

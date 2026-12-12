@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { z } from "zod";
-import { Stage, type ApplicationData, type CalendarEvent, type ListingData, type Match, type ProfileInput, type SourceConfig, type Transition } from "../contracts/types";
+import { Stage, type ApplicationData, type CalendarEvent, type ListingData, type Match, type ProfileInput, type SourceConfig, type Transition, type SkillFit } from "../contracts/types";
 
 const id = () => text().primaryKey();
 const stage = () => text().$type<z.infer<typeof Stage>>();
@@ -24,8 +24,9 @@ export const sources = sqliteTable("sources", {
 }, t => [check("failures_nonnegative", sql`${t.consecutiveFailures} >= 0`)]);
 export const listings = sqliteTable("listings", {
   id: id(), canonicalKey: text("canonical_key").notNull().unique(), title: text().notNull(), company: text().notNull(),
-  location: text(), remote: integer({ mode: "boolean" }), opportunity: text().$type<ListingData["opportunity"]>(),
+  location: text(), country: text(), remote: integer({ mode: "boolean" }), opportunity: text().$type<ListingData["opportunity"]>(),
   experience: text().$type<ListingData["experience"]>(), description: text().notNull(),
+  requirements: json<string[]>().default([]),
   url: text(), pay: text({ mode: "json" }).$type<ListingData["pay"]>(), postedAt: text("posted_at"), firstSeenAt: text("first_seen_at").notNull(),
   lastSeenAt: text("last_seen_at").notNull(), closedAt: text("closed_at"),
 });
@@ -36,7 +37,7 @@ export const origins = sqliteTable("origins", {
 export const matches = sqliteTable("matches", {
   profileId: text("profile_id").notNull().references(() => profiles.id, { onDelete: "cascade" }),
   listingId: text("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
-  score: integer().notNull(), reasons: json<z.infer<typeof Match>["reasons"]>(),
+  score: integer().notNull(), reasons: json<z.infer<typeof Match>["reasons"]>(), fit: json<z.infer<typeof SkillFit>>().default({ met: [], missing: [], total: 0 }),
   matchedAt: text("matched_at").notNull(), sortAt: text("sort_at").notNull(),
 }, t => [primaryKey({ columns: [t.profileId, t.listingId] }), index("match_rank").on(t.profileId, t.score, t.sortAt, t.listingId),
   check("score_range", sql`${t.score} between 0 and 100`)]);

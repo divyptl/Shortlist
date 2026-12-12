@@ -1,0 +1,195 @@
+{
+  "formatVersion": 1,
+  "activeProfileId": "95f7fa15-aa65-45fb-8e9a-6faed5ca70ad",
+  "profiles": [
+    {
+      "name": "Demo · Summer internships",
+      "opportunities": [
+        "internship"
+      ],
+      "roles": [
+        "Engineering"
+      ],
+      "keywords": [],
+      "locations": [],
+      "remoteOnly": false,
+      "experience": [
+        "student"
+      ],
+      "companies": [],
+      "minimumPay": null,
+      "preferences": {
+        "email": null,
+        "frequency": "daily",
+        "timezone": "UTC",
+        "quietHours": null,
+        "ghostAfterDays": 30,
+        "followUpDays": 14
+      },
+      "id": "95f7fa15-aa65-45fb-8e9a-6faed5ca70ad",
+      "createdAt": "2026-12-12T05:41:53.335Z"
+    }
+  ],
+  "sources": [],
+  "listings": [
+    {
+      "id": "0d82e92c-edb5-43d0-9840-30b2bf8ce4e0",
+      "title": "Software engineering intern",
+      "company": "Mallow Observatory",
+      "location": "Remote",
+      "remote": true,
+      "opportunity": "internship",
+      "experience": "student",
+      "description": "Fictional summer opportunity for the demo workspace.",
+      "url": null,
+      "pay": null,
+      "postedAt": null,
+      "firstSeenAt": "2026-12-12T05:41:53.338Z",
+      "lastSeenAt": "2026-12-12T05:41:53.338Z",
+      "closedAt": null
+    },
+    {
+      "id": "7c262ab9-3b03-4009-9b94-e7da5ffa095e",
+      "title": "Product design intern",
+      "company": "Cinder Finch Works",
+      "location": "Remote",
+      "remote": true,
+      "opportunity": "internship",
+      "experience": "student",
+      "description": "Fictional summer opportunity for the demo workspace.",
+      "url": null,
+      "pay": null,
+      "postedAt": null,
+      "firstSeenAt": "2026-12-12T05:41:53.341Z",
+      "lastSeenAt": "2026-12-12T05:41:53.341Z",
+      "closedAt": null
+    },
+    {
+      "id": "c0520dae-c748-4a79-afb2-fb23ee21a6c5",
+      "title": "Data engineering intern",
+      "company": "Juniper Atlas Studio",
+      "location": "Remote",
+      "remote": true,
+      "opportunity": "internship",
+      "experience": "student",
+      "description": "Fictional summer opportunity for the demo workspace.",
+      "url": null,
+      "pay": null,
+      "postedAt": null,
+      "firstSeenAt": "2026-12-12T05:41:53.343Z",
+      "lastSeenAt": "2026-12-12T05:41:53.343Z",
+      "closedAt": null
+    }
+  ],
+  "applications": [
+    {
+      "id": "ed18b4f1-b5f3-4cb6-a614-fcdefdfd7e06",
+      "profileId": "95f7fa15-aa65-45fb-8e9a-6faed5ca70ad",
+      "listingId": "0d82e92c-edb5-43d0-9840-30b2bf8ce4e0",
+      "stage": "Saved",
+      "version": 0,
+      "details": {
+        "notes": "",
+        "contacts": [],
+        "links": [],
+        "resumeVersion": null,
+        "pay": null
+      },
+      "createdAt": "2026-12-12T05:41:53.340Z",
+      "movedAt": "2026-12-12T05:41:53.340Z"
+    },
+    {
+      "id": "d8e0ed1c-32f2-486c-a418-ad2224d51f60",
+      "profileId": "95f7fa15-aa65-45fb-8e9a-6faed5ca70ad",
+      "listingId": "7c262ab9-3b03-4009-9b94-e7da5ffa095e",
+      "stage": "Applied",
+      "version": 1,
+      "details": {
+        "notes": "",
+        "contacts": [],
+        "links": [],
+        "resumeVersion": null,
+        "pay": null
+      },
+      "createdAt": "2026-12-12T05:41:53.342Z",
+      "movedAt": "2026-12-12T05:41:53.342Z"
+    },
+    {
+      "id": "e674c73e-be5d-4780-ad58-a8512edf2587",
+      "profileId": "95f7fa15-aa65-45fb-8e9a-6faed5ca70ad",
+      "listingId": "c0520dae-c748-4a79-afb2-fb23ee21a6c5",
+      "stage": "Interviewing",
+      "version": 2,
+      "details": {
+        "notes": "",
+        "contacts": [],
+        "links": [],
+        "resumeVersion": null,
+        "pay": null
+      },
+      "createdAt": "2026-12-12T05:41:53.344Z",
+      "movedAt": "2026-12-12T05:41:53.345Z"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "b4242633-93cf-42cb-aa03-6651597031e9",
+      "applicationId": "ed18b4f1-b5f3-4cb6-a614-fcdefdfd7e06",
+      "from": null,
+      "to": "Saved",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.340Z"
+    },
+    {
+      "id": "ae8dd038-fb09-47bc-8ecf-9d1b200cca9e",
+      "applicationId": "d8e0ed1c-32f2-486c-a418-ad2224d51f60",
+      "from": null,
+      "to": "Saved",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.342Z"
+    },
+    {
+      "id": "6c1307a0-eac7-436f-b379-5fed22636bd1",
+      "applicationId": "d8e0ed1c-32f2-486c-a418-ad2224d51f60",
+      "from": "Saved",
+      "to": "Applied",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.342Z"
+    },
+    {
+      "id": "3f2faee0-c02a-4afa-aa8d-2791f9514c79",
+      "applicationId": "e674c73e-be5d-4780-ad58-a8512edf2587",
+      "from": null,
+      "to": "Saved",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.344Z"
+    },
+    {
+      "id": "696e63ec-211a-44d7-b104-48e0e5fc241d",
+      "applicationId": "e674c73e-be5d-4780-ad58-a8512edf2587",
+      "from": "Saved",
+      "to": "Applied",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.344Z"
+    },
+    {
+      "id": "69edf1e5-3ce8-401a-b4cb-450941633e34",
+      "applicationId": "e674c73e-be5d-4780-ad58-a8512edf2587",
+      "from": "Applied",
+      "to": "Interviewing",
+      "actor": "user",
+      "at": "2026-12-12T05:41:53.345Z"
+    }
+  ],
+  "events": [
+    {
+      "id": "f8c41e45-ec06-460d-9901-6581db704614",
+      "applicationId": "e674c73e-be5d-4780-ad58-a8512edf2587",
+      "kind": "interview",
+      "title": "Introductory conversation",
+      "startsAt": "2026-12-15T05:41:53.345Z",
+      "endsAt": null
+    }
+  ],
+  "origins": []
+}

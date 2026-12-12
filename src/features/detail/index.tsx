@@ -1,5 +1,6 @@
 "use client";
 
+import {foundOn} from "@/features/pipeline/platforms";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { ArrowUpRight, CalendarDays, Clock3, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
@@ -67,10 +68,11 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     onRetry={() => { setLoadError(""); setAttempt(a => a + 1); }} /> :
     <div className={styles.columns}><LoadingState label="Loading application details" rows={7}/><LoadingState label="Loading timeline" rows={4}/></div>;
   const { application, listing, events, history } = detail, { details } = application;
+  const fit = detail.match?.fit ?? { met: [], missing: [], total: 0 };
   const sortedEvents = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   return <article className={styles.view}>
     <header className={styles.header}><div className={styles.title}>
-      <p className={styles.company}>{listing.company}</p><h1>{listing.title}</h1>
+      <p className={styles.company}>{listing.company}</p><h1>{listing.title}</h1>{foundOn(listing.url) && <p>Found on {foundOn(listing.url)}</p>}
       <div className={styles.meta}>
         {listing.location && <span><MapPin aria-hidden="true" />{listing.location}</span>}
         {listing.remote && <span>Remote</span>}{listing.opportunity && <span>{listing.opportunity}</span>}
@@ -94,6 +96,12 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
           <li key={i}><strong>{c.name}</strong>{c.referral && " · Referral"}{c.email && <> · <a href={"mailto:" + c.email}>{c.email}</a></>}</li>)}</ul> : <p>No contacts added.</p>}</div>
         <div className={styles.block}><h3>Additional links</h3>{details.links.length ? <ul>{details.links.map((link,i) =>
           <li key={i}><a href={link} target="_blank" rel="noreferrer">{link} <ArrowUpRight aria-hidden="true" /></a></li>)}</ul> : <p>No links added.</p>}</div>
+      </section>
+      <section className={styles.card} aria-labelledby="skills-fit-title"><header><h2 id="skills-fit-title">{detail.match ? `Fits your preferences · ${detail.match.score}%` : "Preference score unavailable"}</h2>
+        <strong>{fit.total ? `You meet ${fit.met.length} of ${fit.total} requirements` : "No recognized requirements"}</strong></header>
+        {fit.total ? <div className={styles.skillFit}><div><h3>Requirements met by your profile</h3>{fit.met.length ? <ul>{fit.met.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>No listed requirements matched your skills yet.</p>}</div>
+          <div><h3>Requirements missing from your profile</h3>{fit.missing.length ? <ul>{fit.missing.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>You meet all recognized listing requirements.</p>}</div></div>
+          : <p>We did not detect skills from this listing. Check the listing description for full details.</p>}
       </section>
       <section className={styles.card}><header><h2 tabIndex={-1} ref={eventHeading}>Scheduled events</h2>
         <Button size="sm" disabled={busy} onClick={e => open({ kind: "event" }, e.currentTarget)}><Plus aria-hidden="true" />Add event</Button></header>

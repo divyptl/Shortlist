@@ -1,4 +1,5 @@
 "use client";
+import {foundOn} from "@/features/pipeline/platforms";
 import { useRef, useState } from "react";
 import { Link2, X } from "lucide-react";
 import { api } from "@/client/api";
@@ -71,6 +72,7 @@ export function AddDialog({ profileId, initialStage, close, added, returnFocus }
           event.preventDefault(); changeUrl(pasted);
           void lookup(pasted).catch(e => setError(errorMessage(e)));
         }} onBlur={e => { void lookup(e.target.value).catch(e => setError(errorMessage(e))); }}/></Field>
+        {foundOn(url) && <p>Found on {foundOn(url)}</p>}
         {checking && <span role="status">Looking up listing…</span>}
         {match ? <div className="pl-found"><Link2/><div><strong>{match.title}</strong><span>{match.company}</span></div></div> : <>
           <Field label="Role"><input value={title} maxLength={240} onChange={e => setTitle(e.target.value)}/></Field>
