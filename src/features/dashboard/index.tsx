@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { api } from "@/client/api";
 import { Dashboard } from "@/contracts/types";
-import { EmptyState, ErrorState, LoadingState } from "@/ui/primitives";
+import { Button, EmptyState, ErrorState, Field, LoadingState } from "@/ui/primitives";
 import styles from "./dashboard.module.css";
 
 type Metrics = z.infer<typeof Dashboard>;
@@ -23,7 +23,40 @@ const shortDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
-function DashboardMetrics({ data, total }: { data: Metrics; total: number }) {
+function GoalPanel({ profileId, goal, onChange }: { profileId: string; goal: Metrics["goal"]; onChange: (target: number | null) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(String(goal.target ?? 5));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(target: number | null) {
+    if (target !== null && (!Number.isInteger(target) || target < 1 || target > 100)) { setError("Enter a whole number from 1 to 100."); return; }
+    setBusy(true); setError("");
+    try {
+      await api(`/api/profiles/${profileId}/goal`, { method: "PUT", body: JSON.stringify({ weeklyGoal: target }) });
+      onChange(target); setEditing(false);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save the goal."); }
+    finally { setBusy(false); }
+  }
+  const { target, done, weeksMet } = goal;
+  const left = target === null ? 0 : Math.max(0, target - done);
+  return <section className={`${styles.panel} ${styles.goal}`} aria-labelledby="goal-title">
+    <div className={styles.goalHead}><h2 id="goal-title">Weekly goal</h2>
+      {!editing && <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>{target === null ? "Set goal" : "Change"}</Button>}</div>
+    {editing ? <form className={styles.goalForm} onSubmit={event => { event.preventDefault(); void save(Number(value)); }}>
+      <Field label="Applications per week" error={error || undefined}><input type="number" min={1} max={100} value={value} onChange={e => setValue(e.target.value)} autoFocus /></Field>
+      <Button type="submit" variant="primary" size="sm" disabled={busy}>Save</Button>
+      <Button size="sm" disabled={busy} onClick={() => { setEditing(false); setError(""); }}>Cancel</Button>
+      {target !== null && <Button size="sm" variant="quiet" disabled={busy} onClick={() => void save(null)}>Remove goal</Button>}
+    </form> : target === null ? <p>Set a number of applications to send each week and track it here and on Today.</p> : <>
+      <strong className={styles.rate}>{done} <span>of {target}</span></strong>
+      <div className={styles.goalTrack} role="progressbar" aria-label="Applications this week" aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(done, target)}>
+        <span style={{ width: `${Math.min(100, 100 * done / target)}%` }} /></div>
+      <p>{left ? `${left} more to reach this week’s goal.` : "Goal reached this week. Nice work."} Met in {weeksMet} of the last 12 weeks.</p>
+    </>}
+  </section>;
+}
+
+function DashboardMetrics({ data, total, profileId, onGoal }: { data: Metrics; total: number; profileId: string; onGoal: (target: number | null) => void }) {
   const { funnel, response } = data;
   const weeks = [...data.weeks].sort((a, b) => a.weekStart.localeCompare(b.weekStart));
   const peakWeek = Math.max(1, ...weeks.map(row => row.applications));
@@ -60,6 +93,7 @@ function DashboardMetrics({ data, total }: { data: Metrics; total: number }) {
             </table>
           ) : <p>No stages recorded.</p>}
         </section>
+        <GoalPanel profileId={profileId} goal={data.goal} onChange={onGoal} />
         <section className={styles.panel}>
           <h2>Response rate</h2>
           <strong className={styles.rate}>
@@ -140,7 +174,9 @@ function ProfileDashboard({ profileId, total }: { profileId: string; total: numb
       </div>
     );
   }
-  return <DashboardMetrics data={state.data} total={total} />;
+  const ready = state.data;
+  return <DashboardMetrics data={ready} total={total} profileId={profileId} onGoal={target => setState({ status: "ready", data: { ...ready,
+    goal: { target, done: ready.goal.done, weeksMet: target === null ? 0 : ready.weeks.filter(week => week.applications >= target).length } } })} />;
 }
 
 export function DashboardView({ profileId, total }: { profileId: string; total:number }) {

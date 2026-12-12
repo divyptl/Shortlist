@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { Country, ListingInput, Profile } from "../contracts/types";
 import { defaultPreferences } from "./preferences";
 import { timezoneCountry } from "./timezone-country";
-import { locationCountry, structuredCountry } from "./countries";
+import { countryCodes, countryOptions, locationCountry, structuredCountry } from "./countries";
 import { scoreListing } from "../sources";
 
 it("validates assigned country codes and recognizes geographic time zone aliases", () => {
@@ -34,4 +34,17 @@ it("uses the existing location weight with half credit, conflict cap and remote 
   expect(scoreListing(profile, listing)).toMatchObject({ score: 79, reasons: expect.arrayContaining(["country: unknown; half credit"]) });
   expect(scoreListing(profile, { ...listing, country: "DE" }).score).toBe(49);
   expect(scoreListing({ ...profile, remoteOnly: true }, { ...listing, country: "DE", remote: true }).score).toBe(100);
+});
+
+it("names every country from a fixed table so server and browser render the same list", () => {
+  expect(countryOptions).toHaveLength(countryCodes.length);
+  expect(countryOptions.every(({ code, name }) => name !== code)).toBe(true);
+  const name = (code: string) => countryOptions.find(option => option.code === code)?.name;
+  // These differ between Node's and Chrome's ICU data, which caused the onboarding hydration error.
+  expect([name("HK"), name("MO"), name("PS")]).toEqual(["Hong Kong", "Macao", "Palestine"]);
+  const order = countryOptions.map(option => option.code);
+  expect(order.indexOf("AX")).toBeLessThan(order.indexOf("AL"));
+  expect(order.slice(0, 3)).toEqual(["AF", "AX", "AL"]);
+  expect(structuredCountry("Hong Kong SAR China")).toBe("HK");
+  expect(locationCountry("Remote, Palestinian Territories")).toBe("PS");
 });

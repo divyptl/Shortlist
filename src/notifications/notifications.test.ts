@@ -9,7 +9,7 @@ import { alertImportStatus, imapHost } from "./imap";
 const dbs: Database.Database[] = [];
 const now = "2026-12-07T09:00:00.000Z";
 const old = "2026-11-01T10:00:00.000Z";
-const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14 };
+const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true };
 
 function setup(changes: Partial<Prefs> = {}) {
   const db = new Database(":memory:");
@@ -34,6 +34,31 @@ function sender() {
     status: "accepted" as const, transport: "smtp" as const, provider: "Gmail", recipient: to, messageId: key + content.subject, acceptedAt: now }));
 }
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
+
+describe("follow-ups and closed postings", () => {
+  it("counts the follow-up reminder from your last recorded follow-up", async () => {
+    const db = setup({ ghostAfterDays: null }); addApp(db); const send = sender();
+    db.prepare("UPDATE applications SET followed_up_at=? WHERE id='a'").run("2026-12-01T09:00:00.000Z");
+    await tick(db, "w", () => new Date(now), send);
+    expect(send.mock.calls.map(call => call[2].subject)).not.toContain("Time to follow up");
+    await tick(db, "w", () => new Date("2026-12-16T09:00:00.000Z"), send);
+    expect(send.mock.calls.map(call => call[2].subject)).toContain("Time to follow up");
+  });
+
+  it("emails once when a saved posting closes, and not when turned off or long closed", async () => {
+    for (const [changes, closedAt, expected] of [[{}, "2026-12-06T09:00:00.000Z", 1], [{ notifyClosed: false }, "2026-12-06T09:00:00.000Z", 0],
+      [{}, "2026-11-01T09:00:00.000Z", 0]] as const) {
+      const db = setup(changes); addApp(db); const send = sender();
+      db.prepare("UPDATE applications SET stage='Saved' WHERE id='a'").run();
+      db.prepare("UPDATE listings SET closed_at=?").run(closedAt);
+      await tick(db, "w", () => new Date(now), send);
+      await tick(db, "w", () => new Date(now), send);
+      const closed = send.mock.calls.filter(call => call[2].subject === "A saved posting closed");
+      expect(closed).toHaveLength(expected);
+      if (expected) expect(closed[0]![2].items[0]!.label).toMatch(/Engineer at Shortlist is no longer listed/);
+    }
+  });
+});
 
 describe("scheduler", () => {
   it("combines Monday discovery and summary, and prevents duplicate sends by competing workers", async () => {

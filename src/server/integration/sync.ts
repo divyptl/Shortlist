@@ -68,7 +68,8 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     }
     orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null })
       .where(eq(sources.id, id)).run();
-    return Response.json({ data: { processed } });
+    const closed = COMPLETE_BOARDS.has(config.provider) ? closeMissing(id, iso(Date.now())) : 0;
+    return Response.json({ data: { processed, closed } });
   } catch (error) {
     const failures = claim.consecutiveFailures + 1;
     const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
@@ -98,6 +99,23 @@ function missingSetup(config: Config, credentials: unknown, alerts: unknown): st
   }
   if (config.provider === "email-alerts") return "Could not read the mailbox. Check the label name and the mail app password.";
   return null;
+}
+
+/** Company boards return every open job in one response, so a job missing from a full sync is evidence it closed. */
+const COMPLETE_BOARDS = new Set(["greenhouse", "lever", "ashby"]);
+const completeList = [...COMPLETE_BOARDS].map(name => "'" + name + "'").join(",");
+
+/**
+ * Closes listings this source used to list but did not return. A listing closes only when every source it came from is a
+ * complete board whose latest attempt succeeded after the listing was last seen; feeds, searches and alerts never close it.
+ * A later sync that sees the listing again reopens it.
+ */
+export function closeMissing(sourceId: string, now: string) {
+  return getDb().prepare(`UPDATE listings SET closed_at=? WHERE closed_at IS NULL
+    AND id IN (SELECT listing_id FROM origins WHERE source_id=?)
+    AND NOT EXISTS (SELECT 1 FROM origins o JOIN sources s ON s.id=o.source_id WHERE o.listing_id=listings.id AND (
+      json_extract(s.config,'$.provider') NOT IN (${completeList}) OR s.last_attempt_at IS NULL OR s.last_success_at IS NULL
+      OR s.last_attempt_at<=listings.last_seen_at OR s.last_success_at<s.last_attempt_at))`).run(now, sourceId).changes;
 }
 
 export async function syncDueSources() {

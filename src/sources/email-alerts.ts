@@ -25,6 +25,9 @@ export const alertRules: readonly Rule[] = [
   { domain: "simplify.jobs", path: /^\/p\// },
   { domain: "workatastartup.com", path: /^\/jobs\/\d+/ },
   { domain: "joinhandshake.com", path: /\/(?:jobs|postings)\/\d+/ },
+  { domain: "internshala.com", path: /^\/(?:internship|job)\/detail\/[a-z0-9-]+\d+\/?$/i },
+  { domain: "unstop.com", path: /^\/(?:internships|jobs)\/[a-z0-9-]+-\d+\/?$/i },
+  { domain: "naukri.com", path: /^\/job-listings-[a-z0-9-]+-\d+\/?$/i },
   { domain: "usajobs.gov", path: /^\/(?:job|GetJob\/ViewDetails)\/\d+/i },
 ];
 const generic = /^(?:view|see|apply|show|open|more|details|learn more|view (?:job|details|all|more)|see (?:job|all|more)(?: jobs)?|apply now|unsubscribe|manage alerts?)\b/i;

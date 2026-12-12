@@ -5,7 +5,7 @@ const now = Date.parse("2026-12-11T12:00:00.000Z");
 const stamp = new Date(now).toISOString();
 function row(id: string, company: string, stage: Row["application"]["stage"]): Row {
   return {
-    application: { id, profileId: "profile", listingId: id, stage, version: 0, movedAt: stamp, createdAt: stamp,
+    application: { id, profileId: "profile", listingId: id, stage, version: 0, movedAt: stamp, createdAt: stamp, followedUpAt: null,
       details: { notes: "", contacts: [], resumeVersion: null, pay: null, links: [] } },
     listing: { id, title: "Product engineer", company, description: "", location: "New York", country: "US", opportunity: null, experience: null, requirements: [],
       remote: null, pay: null, url: null, postedAt: null, firstSeenAt: stamp, lastSeenAt: stamp, closedAt: null },

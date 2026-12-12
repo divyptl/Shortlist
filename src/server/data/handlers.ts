@@ -2,14 +2,15 @@ import { z } from "zod";
 import { AddApplication, EditApplication, EventInput, Id, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
-import { capturePage, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
+import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
 import { alertImportStatus } from "../../notifications";
 import { failure } from "../integration/http";
 import { createListing, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
-import { createSource, enableSource, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
+import { findDuplicates, markFollowedUp, todayFor } from "./today";
+import { createSource, enableSource, setWeeklyGoal, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
 
 const ProfileRef = z.strictObject({ profileId: Id });
 export const profilesGet = endpoint(() => data(listProfiles()));
@@ -48,6 +49,16 @@ export const eventDelete = endpoint((_, { id }) => {
   deleteEvent(Id.parse(id));
   return new Response(null, { status: 204 });
 });
+const GoalInput = z.strictObject({ weeklyGoal: z.int().min(1).max(100).nullable() });
+export const goalPut = endpoint(async (req, { id }) => data(setWeeklyGoal(Id.parse(id), (await parse(GoalInput, req)).weeklyGoal)));
+export const todayGet = endpoint((_, __, q) => data(todayFor(Id.parse(q.get("profileId")))));
+export const followUpPost = endpoint((_, { id }) => data(markFollowedUp(Id.parse(id))));
+const DuplicateQuery = z.strictObject({ company: z.string().trim().min(1).max(240), title: z.string().trim().min(1).max(240),
+  exclude: Id.optional(), profileId: Id.optional() });
+export const duplicatesGet = endpoint((_, __, q) => {
+  const { company, title, exclude, profileId } = DuplicateQuery.parse(Object.fromEntries(q));
+  return data(findDuplicates(company, title, exclude, profileId));
+});
 export const metricsGet = endpoint((_, __, q) => data(dashboard(Id.parse(q.get("profileId")))));
 export const emailTest = endpoint(async req => testEmail((await parse(ProfileRef, req)).profileId));
 export const mailStatusGet = endpoint((_, __, q) => {
@@ -64,5 +75,6 @@ export const captureTokenPost = endpoint(() => rotateCaptureToken());
 export const captureTokenDelete = endpoint(() => revokeCaptureToken());
 // Authenticated by the capture token instead of the session cookie, so the extension can call it from its own origin.
 export const capturePost = endpoint(req => capturePage(req), true);
+export const captureOptions = endpoint(req => capturePreflight(req), true);
 export const sessionPost = endpoint(req => session(req), true);
 export const sessionDelete = endpoint(req => session(req));

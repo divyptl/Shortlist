@@ -3,13 +3,14 @@
 import {foundOn} from "@/features/pipeline/platforms";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { ArrowUpRight, CalendarDays, Clock3, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
-import { ApplicationDetail, Stage } from "@/contracts/types";
+import { ArrowUpRight, CalendarDays, CircleSlash, Clock3, Copy as CopyIcon, MapPin, MessageSquareReply, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ApplicationDetail, Duplicate, Stage } from "@/contracts/types";
 import { api } from "@/client/api";
 import { StageIcon } from "@/client/stage-icon";
 import { Button, Dialog, ErrorState, LabeledSelect, LoadingState } from "@/ui/primitives";
 import { DetailsForm } from "./details-form";
 import { EventForm } from "./event-form";
+import { MessageTemplates } from "./messages";
 import styles from "./detail.module.css";
 
 type RecordDetail = z.infer<typeof ApplicationDetail>;
@@ -31,6 +32,7 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
   const [status, setStatus] = useState("");
   const [panel, setPanel] = useState<Panel | null>(null);
   const [busy, setBusy] = useState(false);
+  const [duplicates, setDuplicates] = useState<z.infer<typeof Duplicate>[]>([]);
   const locked = useRef(false);
   const opener = useRef<HTMLElement | null>(null);
   const eventHeading = useRef<HTMLHeadingElement>(null);
@@ -41,6 +43,14 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     }).catch(e => { if (!controller.signal.aborted) setLoadError(message(e)); });
     return () => controller.abort();
   }, [route, attempt]);
+  const company = detail?.listing.company, title = detail?.listing.title, profileId = detail?.application.profileId;
+  useEffect(() => {
+    if (!company || !title || !profileId) return;
+    const controller = new AbortController();
+    api<unknown>("/api/applications/duplicates?" + new URLSearchParams({ company, title, exclude: id, profileId }), { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setDuplicates(Duplicate.array().parse(value)); }).catch(() => { /* The warning is optional. */ });
+    return () => controller.abort();
+  }, [company, title, profileId, id]);
   const format = (iso: string) => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
   function open(next: Panel, trigger: HTMLElement) {
     opener.current = trigger; setError(""); setPanel(next);
@@ -73,6 +83,9 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
   return <article className={styles.view}>
     <header className={styles.header}><div className={styles.title}>
       <p className={styles.company}>{listing.company}</p><h1>{listing.title}</h1>{foundOn(listing.url) && <p>Found on {foundOn(listing.url)}</p>}
+      {listing.closedAt && <p className={styles.closed}><CircleSlash aria-hidden="true" />Posting closed · no longer listed since {format(listing.closedAt)}</p>}
+      {duplicates.length > 0 && <p className={styles.duplicate}><TriangleAlert aria-hidden="true" />Also tracked: {duplicates.map(d =>
+        d.sameProfile ? `${d.stage} in this profile` : `${d.stage} in ${d.profileName}`).join(" · ")}</p>}
       <div className={styles.meta}>
         {listing.location && <span><MapPin aria-hidden="true" />{listing.location}</span>}
         {listing.remote && <span>Remote</span>}{listing.opportunity && <span>{listing.opportunity}</span>}
@@ -96,6 +109,13 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
           <li key={i}><strong>{c.name}</strong>{c.referral && " · Referral"}{c.email && <> · <a href={"mailto:" + c.email}>{c.email}</a></>}</li>)}</ul> : <p>No contacts added.</p>}</div>
         <div className={styles.block}><h3>Additional links</h3>{details.links.length ? <ul>{details.links.map((link,i) =>
           <li key={i}><a href={link} target="_blank" rel="noreferrer">{link} <ArrowUpRight aria-hidden="true" /></a></li>)}</ul> : <p>No links added.</p>}</div>
+      </section>
+      <section className={styles.card} aria-labelledby="messages-title"><header><h2 id="messages-title"><CopyIcon aria-hidden="true" />Message templates</h2>
+        {["Applied", "Online Assessment", "Interviewing"].includes(application.stage) && <Button size="sm" disabled={busy}
+          onClick={() => void mutate(route + "/follow-up", "POST", undefined, "Follow-up recorded. The reminder restarts from today.")}>
+          <MessageSquareReply aria-hidden="true" />Mark followed up</Button>}</header>
+        {application.followedUpAt && <p className={styles.followed}>Last followed up {format(application.followedUpAt)}</p>}
+        <MessageTemplates source={{ title: listing.title, company: listing.company, stage: application.stage, contacts: details.contacts, history, events }} />
       </section>
       <section className={styles.card} aria-labelledby="skills-fit-title"><header><h2 id="skills-fit-title">{detail.match ? `Fits your preferences · ${detail.match.score}%` : "Preference score unavailable"}</h2>
         <strong>{fit.total ? `You meet ${fit.met.length} of ${fit.total} requirements` : "No recognized requirements"}</strong></header>

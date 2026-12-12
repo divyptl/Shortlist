@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb } from "../../db/client";
 import { defaultPreferences } from "../../shared/preferences";
@@ -29,7 +30,8 @@ it("imports a version-1 backup produced by the Phase 4 release", async () => {
   expect((await upload("json","apply",body)).status).toBe(200);
   const restored = await (await handleExport(new Request("http://localhost/api/export"))).json();
   expect(restored.profiles[0].id).toBe(phase4Backup.profiles[0]!.id);
-  expect(restored.applications).toEqual(phase4Backup.applications);
+  // Applications from before follow-up tracking restore with no follow-up recorded.
+  expect(restored.applications).toEqual(phase4Backup.applications.map(app => ({ ...app, followedUpAt: null })));
   expect((await (await upload("json","apply",body)).json()).data.toInsert).toBe(0);
 });
 it.each(["csv", "json"])("previews, restores and repeats a %s import", async format => {
@@ -73,6 +75,43 @@ it("honors a manual source cooldown and ingests candidates with provenance", asy
   expect((await syncSource(src.id, fetcher)).status).toBe(429);
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(state.shortlistDatabase!.prepare("SELECT COUNT(*) AS n FROM origins JOIN matches USING(listing_id)").get()).toEqual({ n: 1 });
+});
+
+it("closes a board listing only after a full sync no longer returns it, and reopens it when it returns", async () => {
+  profile();
+  const db = state.shortlistDatabase!;
+  const src = createSource({ provider: "greenhouse", slug: "acme" });
+  const job = (id: number) => ({ id, title: "Research Engineer " + id, location: { name: "Berlin" }, absolute_url: "https://example.com/jobs/" + id, content: "" });
+  let jobs = [job(1), job(2)];
+  const fetcher = vi.fn(async () => Response.json({ jobs }));
+  const sync = async () => {
+    db.prepare("UPDATE sources SET next_poll_at='2000-01-01T00:00:00.000Z'").run();
+    return (await (await syncSource(src.id, fetcher)).json()).data;
+  };
+  const closed = () => db.prepare("SELECT title FROM listings WHERE closed_at IS NOT NULL ORDER BY title").all();
+  expect(await sync()).toEqual({ processed: 2, closed: 0 });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  jobs = [job(1)];
+  expect(await sync()).toEqual({ processed: 1, closed: 1 });
+  expect(closed()).toEqual([{ title: "Research Engineer 2" }]);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  jobs = [job(1), job(2)];
+  await sync();
+  expect(closed()).toEqual([]);
+});
+
+it("never closes a listing that also came from a feed or search", async () => {
+  profile();
+  const db = state.shortlistDatabase!;
+  const board = createSource({ provider: "greenhouse", slug: "acme" });
+  const feed = createSource({ provider: "remotive" });
+  const listingId = randomUUID();
+  db.prepare(`INSERT INTO listings(id,canonical_key,title,company,description,first_seen_at,last_seen_at)
+    VALUES(?,'k','Engineer','Acme','','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`).run(listingId);
+  db.prepare("INSERT INTO origins(source_id,external_id,listing_id,url) VALUES(?,?,?,?)").run(board.id, "1", listingId, "https://example.com/1");
+  db.prepare("INSERT INTO origins(source_id,external_id,listing_id,url) VALUES(?,?,?,?)").run(feed.id, "1", listingId, "https://example.com/1");
+  expect((await (await syncSource(board.id, vi.fn(async () => Response.json({ jobs: [] })))).json()).data).toEqual({ processed: 0, closed: 0 });
+  expect(db.prepare("SELECT closed_at FROM listings WHERE id=?").get(listingId)).toEqual({ closed_at: null });
 });
 
 it("authenticates same-origin writes and invalidates the signed cookie on logout", async () => {

@@ -22,6 +22,7 @@
 
 @container (min-width: 40rem) {
   .metrics { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .metrics > section:first-child { grid-row: span 2; }
 }
 
 .panel {
@@ -71,3 +72,12 @@
 .details { margin-top: var(--space-4); }
 .details summary { width: fit-content; cursor: pointer; color: var(--secondary); }
 .details summary:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: var(--space-1); }
+
+.goal { display: grid; align-content: start; gap: var(--space-2); }
+.goalHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.goal .rate { margin-top: var(--space-2); }
+.goal .rate span { font-size: var(--type-subhead); color: var(--muted); font-weight: 400; }
+.goalTrack { height: var(--space-2); background: var(--raised); border-radius: 99px; overflow: hidden; }
+.goalTrack span { display: block; height: 100%; background: var(--accent); }
+.goalForm { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.goalForm input { width: 96px; color: var(--text); background: var(--surface); padding: var(--space-2); border-radius: var(--radius-control); border: var(--hairline) solid var(--control-line); font: inherit; }

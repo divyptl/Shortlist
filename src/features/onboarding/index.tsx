@@ -45,14 +45,19 @@ function EditorForm({ profile, onSaved }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const lastStep = useRef(0);
   const locked = useRef(false);
-  const [prefs] = useState(() => profile?.preferences ?? defaultPreferences(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  // A new profile starts from UTC on both server and browser so the first render matches; the browser's own time zone
+  // and country are filled in after hydration. Reading them during render made the server's zone stick in the form.
+  const [prefs] = useState(() => profile?.preferences ?? defaultPreferences('UTC'));
+  const [timezone, setTimezone] = useState(prefs.timezone);
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<OpportunityType[]>(profile?.opportunities ?? []);
   const [countries, setCountries] = useState<string[]>(profile?.countries ?? []);
   const [skillsText, setSkillsText] = useState(profile?.skills.join('\n') ?? '');
   useEffect(() => {
     if (!profile) {
-      const guess = timezoneCountry(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (browserZone) setTimezone(browserZone);
+      const guess = timezoneCountry(browserZone);
       if (guess) setCountries([guess]);
     }
   }, [profile]);
@@ -100,6 +105,7 @@ function EditorForm({ profile, onSaved }: Props) {
         email: text(data, 'email') || null, frequency: text(data, 'frequency'), timezone: text(data, 'timezone'),
         quietHours: start || end ? { start, end } : null,
         followUpDays: optionalNumber(text(data, 'followUpDays')), ghostAfterDays: optionalNumber(text(data, 'ghostAfterDays')),
+        weeklyGoal: optionalNumber(text(data, 'weeklyGoal')), notifyClosed: data.has('notifyClosed'),
       },
     });
     if (!input.success) {
@@ -112,6 +118,7 @@ function EditorForm({ profile, onSaved }: Props) {
           quietHours: 'Choose different start and end times, or clear both times.',
           followUpDays: 'Enter a follow-up interval from 1 to 365 whole days.',
           ghostAfterDays: 'Enter 1 to 365 whole days for inactivity, or leave it blank.',
+          weeklyGoal: 'Enter a weekly goal from 1 to 100 applications, or leave it blank.',
         };
         setError(messages[String(issue?.path[1])] ?? 'Review your notification preferences.');
       } else {
@@ -203,12 +210,14 @@ function EditorForm({ profile, onSaved }: Props) {
           <Field label="Email frequency"><select name="frequency" defaultValue={prefs.frequency}>
             <option value="instant">Instant</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
           </select></Field>
-          <Field label="Time zone"><input name="timezone" defaultValue={prefs.timezone} placeholder="Asia/Kolkata" /></Field>
+          <Field label="Time zone"><input name="timezone" value={timezone} onChange={event => setTimezone(event.target.value)} placeholder="Asia/Kolkata" /></Field>
           <Field label="Quiet hours start"><input type="time" name="start" defaultValue={prefs.quietHours?.start} /></Field>
           <Field label="Quiet hours end"><input type="time" name="end" defaultValue={prefs.quietHours?.end} /></Field>
           <Field label="Follow up after (days)"><input name="followUpDays" type="number" min="1" max="365" defaultValue={prefs.followUpDays} /></Field>
           <Field label="Mark ghosted after (days)" hint="Leave blank to disable."><input name="ghostAfterDays" type="number" min="1" max="365" defaultValue={prefs.ghostAfterDays ?? ''} /></Field>
+          <Field label="Weekly application goal" hint="Shown on Today and the dashboard. Leave blank for none."><input name="weeklyGoal" type="number" min="1" max="100" defaultValue={prefs.weeklyGoal ?? ''} /></Field>
         </div>
+        <label><input type="checkbox" name="notifyClosed" defaultChecked={prefs.notifyClosed} /> Email me when a saved posting closes</label>
       </fieldset>
       {error && <p className={styles.error} role="alert">{error}</p>}
       <footer>

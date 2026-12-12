@@ -27,6 +27,10 @@ export const Preferences = z.strictObject({
   quietHours: z.strictObject({ start: clock, end: clock }).refine(q => q.start !== q.end).nullable(),
   ghostAfterDays: z.int().min(1).max(365).nullable(),
   followUpDays: z.int().min(1).max(365),
+  /** Applications to submit per week, shown on the dashboard and Today. Null hides the goal. */
+  weeklyGoal: z.int().min(1).max(100).nullable().default(null),
+  /** Email when a posting you saved but have not applied to stops appearing on its job boards. */
+  notifyClosed: z.boolean().default(true),
 });
 export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
 export const ProfileInput = z.strictObject({
@@ -111,6 +115,8 @@ export const EditApplication = z.strictObject({ details: Details, expectedVersio
 export const Application = z.strictObject({
   id: Id, profileId: Id, listingId: Id, stage: Stage, version: z.int().nonnegative(),
   createdAt: Instant, movedAt: Instant, details: Details,
+  /** Last time you followed up. Resets the follow-up reminder without changing the stage. */
+  followedUpAt: Instant.nullable().default(null),
 });
 export const Transition = z.strictObject({
   id: Id, applicationId: Id, from: Stage.nullable(), to: Stage,
@@ -128,6 +134,20 @@ export const Dashboard = z.strictObject({
   funnel: z.array(z.strictObject({ stage: Stage, count })).max(Stage.options.length),
   response: z.strictObject({ responded: count, submitted: count }).refine(r => r.responded <= r.submitted),
   weeks: z.array(z.strictObject({ weekStart: z.iso.date(), applications: count })).length(12),
+  goal: z.strictObject({ target: z.int().min(1).max(100).nullable(), done: count, weeksMet: count }),
+});
+/** Another tracked application with the same company and role, in this or another profile. */
+export const Duplicate = z.strictObject({
+  applicationId: Id, profileId: Id, profileName: label, stage: Stage, title: label, company: label, sameProfile: z.boolean(),
+});
+const TodayApp = z.strictObject({ applicationId: Id, title: label, company: label, stage: Stage, version: z.int().nonnegative(), url: WebUrl.nullable() });
+export const Today = z.strictObject({
+  events: z.array(TodayApp.extend({ eventId: Id, kind: z.enum(["deadline", "interview", "assessment"]), eventTitle: label, startsAt: Instant })),
+  followUps: z.array(TodayApp.extend({ since: Instant, days: count })),
+  closed: z.array(TodayApp.extend({ closedAt: Instant })),
+  matches: z.array(z.strictObject({ listingId: Id, title: label, company: label, location: label.nullable(), url: WebUrl.nullable(),
+    score: z.int().min(70).max(100), matchedAt: Instant, trackedIn: z.array(label).default([]) })),
+  goal: z.strictObject({ target: z.int().min(1).max(100).nullable(), done: count }),
 });
 export const ImportPreview = z.strictObject({
   format: z.enum(["csv", "json"]), toInsert: count, unchanged: count, issueCount: count,

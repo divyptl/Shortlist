@@ -1,10 +1,17 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowDownUp, ArrowUp, CalendarDays, Clock3, MapPin, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowUp, CalendarDays, CircleSlash, Clock3, MapPin, MoreHorizontal, Plus } from "lucide-react";
 import { Stage } from "../../contracts/types";
 import { Button, Menu } from "../../ui/primitives";
 import { nextEvent, shortDate, sortedRows, stageIcons, type Row, type SortKey, type StageName } from "./model";
+
+const OPEN_STAGES = new Set(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer"]);
+/** Shown while you still care about the posting: before a final outcome. */
+export function ClosedBadge({ row }: { row: Row }) {
+  if (!row.listing.closedAt || !OPEN_STAGES.has(row.application.stage)) return null;
+  return <span className="pl-closed" title={"No longer listed since " + shortDate(row.listing.closedAt)}><CircleSlash/>Posting closed</span>;
+}
 
 type Props = { rows: Row[]; now: number; move: (row: Row, stage: StageName) => void; busy: Set<string> };
 function MoveMenu({ row, move, busy }: Pick<Props, "move" | "busy"> & { row: Row }) {
@@ -40,6 +47,7 @@ export function Board({ rows, now, move, busy, shown, add }: Props & { shown: St
               <span className="pl-company">{row.listing.company}</span><MoveMenu row={row} move={move} busy={busy}/></div>
             <Link className="pl-title" href={`/applications/${row.application.id}`}>{row.listing.title}</Link>
             {row.listing.location && <span className="pl-meta"><MapPin/>{row.listing.location}</span>}
+            <ClosedBadge row={row}/>
             <div className="pl-card-foot">{event ? <span title={event.title}><CalendarDays/>{shortDate(event.startsAt)}</span>
               : <span title="Last stage movement"><Clock3/>{shortDate(row.application.movedAt)}</span>}</div>
           </article>;
@@ -64,7 +72,7 @@ export function PipelineTable({ rows, now, move, busy }: Props) {
     <tbody>{sortedRows(rows, sort.key, sort.asc, now).map(row => {
       const Icon = stageIcons[row.application.stage], event = nextEvent(row, now);
       return <tr key={row.application.id}><td>{row.listing.company}</td><td><Link href={`/applications/${row.application.id}`}>{row.listing.title}</Link></td>
-        <td><span className="pl-meta"><Icon/>{row.application.stage}</span></td><td>{shortDate(row.application.movedAt)}</td>
+        <td><span className="pl-meta"><Icon/>{row.application.stage}</span> <ClosedBadge row={row}/></td><td>{shortDate(row.application.movedAt)}</td>
         <td>{event ? `${shortDate(event.startsAt)} · ${event.title}` : "—"}</td><td><MoveMenu row={row} move={move} busy={busy}/></td></tr>;
     })}</tbody></table></div>;
 }

@@ -40,6 +40,18 @@ export function saveProfile(input: z.input<typeof ProfileInput>, id?: string) {
   }).immediate();
 }
 
+/** Changes only the weekly goal. Matches do not depend on it, so they are not rebuilt. */
+export function setWeeklyGoal(id: string, weeklyGoal: number | null) {
+  return getDb().transaction(() => {
+    const profile = getProfile(id);
+    const { id: _id, createdAt: _created, ...settings } = profile;
+    void _id; void _created;
+    orm().update(profiles).set({ settings: ProfileInput.parse({ ...settings, preferences: { ...settings.preferences, weeklyGoal } }) })
+      .where(eq(profiles.id, id)).run();
+    return getProfile(id);
+  }).immediate();
+}
+
 function unpackSource({ configKey: _key, ...source }: typeof sources.$inferSelect) {
   void _key;
   return source;

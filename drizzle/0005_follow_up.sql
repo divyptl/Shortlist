@@ -1,0 +1,1 @@
+ALTER TABLE `applications` ADD `followed_up_at` text;

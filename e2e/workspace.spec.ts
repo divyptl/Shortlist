@@ -24,7 +24,17 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await dialog.getByLabel("Role",{exact:true}).fill("Python and Kubernetes intern");
   await dialog.getByLabel("Company",{exact:true}).fill("Mallow Observatory");
   await dialog.getByRole("button",{name:"Add application",exact:true}).click();
+  // Focus returns to the search box after adding, where single-key shortcuts are ignored, so use the toolbar button.
+  await page.getByRole("button",{name:"Add application",exact:true}).first().click();
+  await dialog.getByLabel("Role",{exact:true}).fill("python and kubernetes intern");
+  await dialog.getByLabel("Company",{exact:true}).fill("Mallow Observatory, Inc.");
+  await dialog.getByRole("button",{name:"Add application",exact:true}).click();
+  await expect(dialog.getByText("You may already be tracking this role")).toBeVisible();
+  await expect(dialog.getByRole("button",{name:"Add anyway",exact:true})).toBeVisible();
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
   await page.getByRole("link",{name:"Python and Kubernetes intern"}).first().click();
+  await expect(page.getByRole("heading",{name:"Message templates"})).toBeVisible();
+  await expect(page.getByLabel("Message",{exact:true})).toHaveValue(/Mallow Observatory/);
   await expect(page.getByText("You meet 1 of 2 requirements",{exact:true})).toBeVisible();
   await expect(page.getByText("Kubernetes",{exact:true})).toBeVisible();
   for (const stage of Stage.options.slice(1)) {
@@ -51,7 +61,14 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await expect.poll(()=>{try{return readFileSync("test-results/received.eml","utf8");}catch{return "";}}).toContain("Subject: Shortlist test email");
   const email=readFileSync("test-results/received.eml","utf8");
   for(const text of ["research@example.test","text/plain","text/html"]) expect(email).toContain(text);
-  for(const route of ["pipeline","discovery","dashboard","settings"]) {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/today$/);
+  await page.goto("/dashboard");
+  await page.getByRole("button",{name:"Set goal",exact:true}).click();
+  await page.getByLabel("Applications per week").fill("3");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await expect(page.getByRole("progressbar",{name:"Applications this week"})).toBeVisible();
+  for(const route of ["today","pipeline","discovery","dashboard","settings"]) {
     await page.goto("/"+route);
     const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)})),route).toEqual([]);

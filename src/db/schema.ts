@@ -46,7 +46,7 @@ export const applications = sqliteTable("applications", {
   id: id(), profileId: text("profile_id").notNull().references(() => profiles.id),
   listingId: text("listing_id").notNull().references(() => listings.id), stage: stage().notNull(),
   version: integer().notNull().default(0), details: json<ApplicationData["details"]>(),
-  createdAt: text("created_at").notNull(), movedAt: text("moved_at").notNull(),
+  createdAt: text("created_at").notNull(), movedAt: text("moved_at").notNull(), followedUpAt: text("followed_up_at"),
 }, t => [uniqueIndex("app_profile_listing").on(t.profileId, t.listingId),
   index("app_pipeline").on(t.profileId, t.stage, t.movedAt), check("valid_stage", sql`${t.stage} in (${stageNames})`)]);
 export const transitions = sqliteTable("transitions", {

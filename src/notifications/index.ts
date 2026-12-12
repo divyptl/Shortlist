@@ -13,13 +13,17 @@ type ProfileRow = { id: string; settings: string; created_at: string };
 type Payload = { subject: string; occurrence: string; window?: string; listings?: string[]; summary?: boolean };
 type Row = { id: string; profile_id: string; dedupe_key: string; kind: string; payload: string; attempts: number };
 type Event = { id: string; kind: string; starts_at: string; title: string; company: string; url: string | null };
-type App = { id: string; moved_at: string; version: number; stage: string; title: string; company: string; url: string | null };
+type App = { id: string; moved_at: string; since: string; version: number; stage: string; title: string; company: string; url: string | null };
+type Closed = { id: string; closed_at: string; title: string; company: string; url: string | null };
 const active = "('Applied','Online Assessment','Interviewing')";
 const open = "('Saved','Applied','Online Assessment','Interviewing','Offer')";
 const eventSelect = `SELECT e.id,e.kind,e.starts_at,l.title,l.company,l.url FROM events e JOIN applications a
   ON a.id=e.application_id JOIN listings l ON l.id=a.listing_id WHERE a.stage IN ${open} AND a.profile_id=?`;
-const appSelect = `SELECT a.id,a.moved_at,a.version,a.stage,l.title,l.company,l.url FROM applications a
+// since: the last stage change or recorded follow-up, whichever is later. Follow-up reminders count from it.
+const appSelect = `SELECT a.id,a.moved_at,max(a.moved_at,coalesce(a.followed_up_at,'')) AS since,a.version,a.stage,l.title,l.company,l.url FROM applications a
   JOIN listings l ON l.id=a.listing_id WHERE a.stage IN ${active} AND a.profile_id=?`;
+const closedSelect = `SELECT a.id,l.closed_at,l.title,l.company,l.url FROM applications a JOIN listings l ON l.id=a.listing_id
+  WHERE a.stage='Saved' AND l.closed_at IS NOT NULL AND a.profile_id=?`;
 const pending = "sent_at IS NULL AND (claimed_until IS NULL OR claimed_until<=?)";
 
 function prefs(row: ProfileRow): Prefs { return (JSON.parse(row.settings) as ProfileData).preferences; }
@@ -54,11 +58,18 @@ function plan(db: DB, row: ProfileRow, now: string) {
   for (const app of db.prepare(appSelect + " AND a.moved_at<=?").all(row.id,
     ghostCutoff && ghostCutoff > followCutoff ? ghostCutoff : followCutoff) as App[]) {
     if (ghostCutoff && app.moved_at <= ghostCutoff && ghost(db, row.id, app, ghostCutoff, now)) continue;
-    if (p.email && app.moved_at <= followCutoff) queue(db, row.id, "follow", { subject: app.id, occurrence: app.moved_at }, now);
+    if (p.email && app.since <= followCutoff) queue(db, row.id, "follow", { subject: app.id, occurrence: app.since }, now);
   }
   if (!p.email) {
     db.prepare("UPDATE deliveries SET sent_at=?,last_error='Disabled' WHERE profile_id=? AND sent_at IS NULL").run(now, row.id);
     return;
+  }
+  if (p.notifyClosed !== false) {
+    // Only recent closures, so turning this on or upgrading does not send a backlog.
+    const recent = new Date(ms - 7 * DAY).toISOString();
+    for (const app of db.prepare(closedSelect + " AND l.closed_at>?").all(row.id, recent) as Closed[]) {
+      queue(db, row.id, "closed", { subject: app.id, occurrence: app.closed_at }, now);
+    }
   }
   const horizon = new Date(ms + 9 * DAY).toISOString();
   for (const e of db.prepare(eventSelect + " AND e.starts_at>? AND e.starts_at<?").all(row.id, now, horizon) as Event[]) {
@@ -128,8 +139,14 @@ function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   }
   if (r.kind === "follow") {
     const app = db.prepare(appSelect + " AND a.id=?").get(pid, data.subject) as App | undefined;
-    if (!app || app.moved_at !== data.occurrence || Date.parse(now) - Date.parse(app.moved_at) < p.followUpDays * DAY) return null;
+    if (!app || app.since !== data.occurrence || Date.parse(now) - Date.parse(app.since) < p.followUpDays * DAY) return null;
     return { subject: "Time to follow up", items: [{ label: app.title + " at " + app.company + " · " + app.stage, url: app.url }] };
+  }
+  if (r.kind === "closed") {
+    const app = db.prepare(closedSelect + " AND a.id=?").get(pid, data.subject) as Closed | undefined;
+    if (!app || app.closed_at !== data.occurrence || p.notifyClosed === false) return null;
+    return { subject: "A saved posting closed", items: [{ label: app.title + " at " + app.company
+      + " is no longer listed on its job board. Check the company site, or mark it Withdrawn in Shortlist.", url: app.url }] };
   }
   const ids = r.kind === "listing" ? [data.subject] : data.listings ?? [];
   const items: Notice["items"] = [];

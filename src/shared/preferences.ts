@@ -8,5 +8,7 @@ export function defaultPreferences(timeZone: string) {
     quietHours: null,
     ghostAfterDays: 30,
     followUpDays: 14,
+    weeklyGoal: null,
+    notifyClosed: true,
   });
 }

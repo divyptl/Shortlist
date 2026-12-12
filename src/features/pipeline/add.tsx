@@ -1,9 +1,10 @@
 "use client";
 import {foundOn} from "@/features/pipeline/platforms";
 import { useRef, useState } from "react";
-import { Link2, X } from "lucide-react";
+import { Link2, TriangleAlert, X } from "lucide-react";
+import type { z } from "zod";
 import { api } from "@/client/api";
-import { WebUrl, type ApplicationData, type ListingData } from "../../contracts/types";
+import { Duplicate, WebUrl, type ApplicationData, type ListingData } from "../../contracts/types";
 import { Button, Dialog, Field, LabeledSelect } from "../../ui/primitives";
 import { errorMessage, stageOptions, type StageName } from "./model";
 
@@ -19,6 +20,7 @@ export function AddDialog({ profileId, initialStage, close, added, returnFocus }
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [duplicates, setDuplicates] = useState<{ key: string; rows: z.infer<typeof Duplicate>[] } | null>(null);
   const sequence = useRef(0);
   const cache = useRef<{url: string; match: ListingData | null} | null>(null);
   async function lookup(raw: string) {
@@ -41,6 +43,7 @@ export function AddDialog({ profileId, initialStage, close, added, returnFocus }
     setUrl(value);
     cache.current = null;
     setMatch(null);
+    setDuplicates(null);
     setError("");
   }
   async function submit(event: React.FormEvent) {
@@ -51,6 +54,13 @@ export function AddDialog({ profileId, initialStage, close, added, returnFocus }
     try {
       const found = await lookup(url);
       if (!found && (!title.trim() || !company.trim())) throw new Error("Enter the role and company to add this application.");
+      const role = found?.title ?? title.trim(), employer = found?.company ?? company.trim();
+      // Warn once per role and company. A second click on "Add anyway" goes ahead.
+      const key = (employer + "\n" + role).toLowerCase();
+      if (duplicates?.key !== key) {
+        const rows = Duplicate.array().parse(await api("/api/applications/duplicates?" + new URLSearchParams({ company: employer, title: role, profileId })));
+        if (rows.length) { setDuplicates({ key, rows }); return; }
+      }
       const listing = found?.id ?? { title: title.trim(), company: company.trim(), location: location.trim() || null,
         url: url.trim() || null, pay: null, remote: null, opportunity: null, experience: null, description: "", postedAt: null };
       const app = await api<ApplicationData>("/api/applications", { method: "POST", body: JSON.stringify({ profileId, listing, stage }) });
@@ -75,13 +85,18 @@ export function AddDialog({ profileId, initialStage, close, added, returnFocus }
         {foundOn(url) && <p>Found on {foundOn(url)}</p>}
         {checking && <span role="status">Looking up listing…</span>}
         {match ? <div className="pl-found"><Link2/><div><strong>{match.title}</strong><span>{match.company}</span></div></div> : <>
-          <Field label="Role"><input value={title} maxLength={240} onChange={e => setTitle(e.target.value)}/></Field>
-          <Field label="Company"><input value={company} maxLength={240} onChange={e => setCompany(e.target.value)}/></Field>
+          <Field label="Role"><input value={title} maxLength={240} onChange={e => { setTitle(e.target.value); setDuplicates(null); }}/></Field>
+          <Field label="Company"><input value={company} maxLength={240} onChange={e => { setCompany(e.target.value); setDuplicates(null); }}/></Field>
           <Field label="Location (optional)"><input value={location} maxLength={240} onChange={e => setLocation(e.target.value)}/></Field>
         </>}
         <LabeledSelect label="Stage" value={stage} options={stageOptions} onValueChange={v => setStage(v as StageName)}/>
         {error && <p className="pl-error" role="alert">{error}</p>}
-        <footer><Button onClick={close} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Adding…" : "Add application"}</Button></footer>
+        {duplicates && <div className="pl-duplicate" role="alert"><TriangleAlert/><div><strong>You may already be tracking this role</strong>
+          <ul>{duplicates.rows.map(d => <li key={d.applicationId}><a href={`/applications/${d.applicationId}`} target={d.sameProfile ? undefined : "_blank"} rel="noreferrer">
+            {d.title} at {d.company}</a> · {d.stage} in {d.sameProfile ? "this profile" : d.profileName}</li>)}</ul>
+          <span>Add it again only if this is a different opening.</span></div></div>}
+        <footer><Button onClick={close} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Adding…" : duplicates ? "Add anyway" : "Add application"}</Button></footer>
       </form>
     </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }

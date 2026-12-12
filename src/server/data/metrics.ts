@@ -1,4 +1,4 @@
-﻿import { Stage } from "../../contracts/types";
+import { Stage } from "../../contracts/types";
 import { getDb } from "../../db/client";
 import { getProfile } from "./profiles";
 
@@ -36,6 +36,12 @@ export function dashboard(profileId: string, now = new Date().toISOString()) {
       if (weeks[index]) weeks[index].applications++;
     }
   }
+  const target = profile.preferences.weeklyGoal;
+  const goal = { target, done: weeks[11]!.applications,
+    weeksMet: target === null ? 0 : weeks.filter(week => week.applications >= target).length };
   return { funnel: Stage.options.map(stage => ({ stage, count: milestones.get(stage)!.size })),
-    response: { responded: responded.size, submitted: submitted.size }, weeks };
+    response: { responded: responded.size, submitted: submitted.size }, weeks, goal };
 }
+
+/** Applications first moved to Applied during the current Monday-start week in the profile's time zone. */
+export const weekProgress = (profileId: string, now = new Date().toISOString()) => dashboard(profileId, now).weeks[11]!.applications;

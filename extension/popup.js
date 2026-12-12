@@ -50,7 +50,8 @@ save.addEventListener("click", async () => {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) { show(body.error?.message ?? "Shortlist returned an error (" + response.status + ").", response.status === 401); return; }
-    const where = body.data.foundOn ? " · Found on " + body.data.foundOn : "";
+    const where = (body.data.foundOn ? " · Found on " + body.data.foundOn : "")
+      + (body.data.alsoIn?.length ? " · Heads up: also tracked in " + body.data.alsoIn.join(", ") : "");
     show(body.data.alreadySaved ? "Already in your pipeline: " + body.data.title + where : "Saved: " + body.data.title + where);
   } catch {
     show("Could not reach Shortlist. Check the address in options and that Shortlist is running.", true);
