@@ -147,4 +147,4 @@ Dashboard uses a horizontal conversion funnel and a weekly volume plot with acce
 4. Phase 3 integrates routes, instrumentation and Docker. Exercise onboarding, manual add, every stage, timeline, source failure, import/export, test email and calendar feed. Use an isolated SMTP inbox for repeatable email assertions. A real recipient must confirm inbox arrival to satisfy the external delivery criterion. Check keyboard flow, focus, contrast, mobile and desktop screenshots and fix defects.
 5. Phase 4 ships MIT license, CI, issue/PR templates, contributor adapter guide, README screenshot, roadmap, optional demo seed, environment example and a measured fresh-clone setup with Docker Compose. Verify the npm dev path separately.
 
-Run typecheck, lint and tests at every phase boundary. Build and Playwright become additional gates once the app is integrated. See CLAUDE.md for the directory layout and editing boundaries.
+Run typecheck, lint and tests at every phase boundary. Build and Playwright become additional gates once the app is integrated.

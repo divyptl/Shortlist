@@ -1,6 +1,6 @@
 # Contributing to Shortlist
 
-Use Node 24, run `npm ci`, and start the workspace with `npm run dev`. Use fictional data for fixtures, screenshots and bug reports. See [SPEC.md](SPEC.md) for behavior and [CLAUDE.md](CLAUDE.md) for module ownership.
+Use Node 24, run `npm ci`, and start the workspace with `npm run dev`. Use fictional data for fixtures, screenshots and bug reports. See [SPEC.md](SPEC.md) for behavior.
 
 ## Add a source adapter
 
