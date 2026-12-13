@@ -17,7 +17,7 @@ import styles from "./detail.module.css";
 
 type RecordDetail = z.infer<typeof ApplicationDetail>;
 type Event = RecordDetail["events"][number];
-type Panel = { kind: "details" } | { kind: "event"; event?: Event } | { kind: "delete"; event: Event };
+type Panel = { kind: "remove" } | { kind: "details" } | { kind: "event"; event?: Event } | { kind: "delete"; event: Event };
 type Preset = { kind: string; contact?: { name: string; email: string | null; url?: string | null } };
 const ProfileSkills = z.object({ skills: z.array(z.string()).default([]), resume: z.object({ skills: z.array(z.string()) }).nullish() })
   .transform(p => [...new Set([...p.skills, ...(p.resume?.skills ?? [])])]);
@@ -73,6 +73,17 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
   function open(next: Panel, trigger: HTMLElement) {
     opener.current = trigger; setError(""); setPanel(next);
   }
+  async function remove() {
+    if (locked.current || !detail) return;
+    locked.current = true; setBusy(true); setError("");
+    try {
+      await api(route + "?expectedVersion=" + detail.application.version, { method: "DELETE" });
+      window.location.assign("/pipeline");
+    } catch (e) {
+      setError(e && typeof e === "object" && "status" in e && e.status === 409 ? "This application changed elsewhere. Reload the page and try again." : message(e));
+      locked.current = false; setBusy(false);
+    }
+  }
   async function mutate(path: string, method: string, body: unknown, success: string) {
     if (locked.current) return;
     locked.current = true; setBusy(true); setError(""); setStatus("");
@@ -116,6 +127,7 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     </div><div className={styles.stage}><StageIcon stage={application.stage} />
       <LabeledSelect label="Application stage" disabled={busy} value={application.stage} options={Stage.options.map(value => ({ value, label: value }))}
         onValueChange={stage => { if (stage !== application.stage) void mutate(route + "/stage", "POST", { stage, expectedVersion: application.version }, "Moved to " + stage + "."); }} />
+      <Button size="sm" variant="quiet" disabled={busy} onClick={e => open({ kind: "remove" }, e.currentTarget)}><Trash2 aria-hidden="true" />Remove</Button>
     </div></header>
     <div role="status" className={styles.status}>{status}</div>
     {!panel && error && <p className={styles.error} role="alert">{error}</p>}
@@ -169,13 +181,15 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     <Dialog.Root open={!!panel} onOpenChange={value => { if (!value && !busy) { setPanel(null); setError(""); } }}>
       {panel && <Dialog.Portal><Dialog.Overlay /><Dialog.Content className={styles.dialog}
         onCloseAutoFocus={e => { e.preventDefault(); const target = opener.current; if (target?.isConnected) target.focus(); else eventHeading.current?.focus(); }}>
-        <Dialog.Title>{panel.kind === "details" ? "Edit application details" : panel.kind === "delete" ? "Delete event?" : panel.event ? "Edit event" : "Add event"}</Dialog.Title>
-        <Dialog.Description>{panel.kind === "delete" ? "Remove “" + panel.event.title + "” from this application and its calendar feed?" : listing.title + " · " + listing.company}</Dialog.Description>
+        <Dialog.Title>{panel.kind === "details" ? "Edit application details" : panel.kind === "remove" ? "Remove application?" : panel.kind === "delete" ? "Delete event?" : panel.event ? "Edit event" : "Add event"}</Dialog.Title>
+        <Dialog.Description>{panel.kind === "remove" ? "Remove " + listing.title + " at " + listing.company + " from your applications, with its notes, events and timeline? This can’t be undone. The job stays in Jobs, so you can save it again." : panel.kind === "delete" ? "Remove “" + panel.event.title + "” from this application and its calendar feed?" : listing.title + " · " + listing.company}</Dialog.Description>
         {error && <p role="alert" className={styles.error}>{error}</p>}
         {panel.kind === "details" && <DetailsForm initial={details} busy={busy} onCancel={() => setPanel(null)}
           onSave={value => void mutate(route, "PATCH", { details: value, expectedVersion: application.version }, "Application details saved.")} />}
         {panel.kind === "event" && <EventForm event={panel.event} timeZone={timeZone} busy={busy} onCancel={() => setPanel(null)}
           onSave={value => void mutate(panel.event ? "/api/events/" + panel.event.id : route + "/events", panel.event ? "PUT" : "POST", value, "Event saved.")} />}
+        {panel.kind === "remove" && <div className={styles.footer}><Button disabled={busy} onClick={() => setPanel(null)}>Cancel</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void remove()}>Remove application</Button></div>}
         {panel.kind === "delete" && <div className={styles.footer}><Button disabled={busy} onClick={() => setPanel(null)}>Cancel</Button>
           <Button variant="danger" disabled={busy} onClick={() => void mutate("/api/events/" + panel.event.id, "DELETE", undefined, "Event deleted.")}>Delete event</Button></div>}
       </Dialog.Content></Dialog.Portal>}
