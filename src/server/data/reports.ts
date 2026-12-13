@@ -19,7 +19,7 @@ const RESPONDED = "('Online Assessment','Interviewing','Offer','Accepted','Rejec
 export const sourceLabels: Record<Source, string> = {
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", remotive: "Remotive", adzuna: "Adzuna", arbeitnow: "Arbeitnow",
   remoteok: "Remote OK", usajobs: "USAJOBS", "email-alerts": "Email alerts", smartrecruiters: "SmartRecruiters", workable: "Workable",
-  recruitee: "Recruitee", manual: "Added by you",
+  recruitee: "Recruitee", program: "Research programs", manual: "Added by you",
 };
 const providerOf = (value: unknown): Source | null => Provider.safeParse(value).data ?? null;
 

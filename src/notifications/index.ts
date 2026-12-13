@@ -14,7 +14,8 @@ export { alertImportStatus, mailboxReader } from "./imap";
 
 type DB = Database.Database;
 type ProfileRow = { id: string; settings: string; created_at: string };
-type Payload = { subject: string; occurrence: string; window?: string; listings?: string[]; summary?: boolean };
+type Payload = { subject: string; occurrence: string; window?: string; listings?: string[]; summary?: boolean; lines?: string[] };
+type Program = { id: string; enabled: number; config: string; deadline: string | null };
 type Row = { id: string; profile_id: string; dedupe_key: string; kind: string; payload: string; attempts: number };
 type Event = { id: string; kind: string; starts_at: string; title: string; company: string; url: string | null };
 type App = { id: string; moved_at: string; since: string; version: number; stage: string; title: string; company: string; url: string | null };
@@ -67,6 +68,38 @@ export function enqueueListingMatch(db: DB, profileId: string, listingId: string
   if (alertAllowed(p, l, l.score)) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
 }
 
+/** Research program emails go to profiles that look for research or internships. */
+function wantsPrograms(row: ProfileRow) {
+  const opportunities = (JSON.parse(row.settings) as Partial<ProfileData>).opportunities ?? [];
+  return opportunities.includes("research") || opportunities.includes("internship");
+}
+const programRow = (db: DB, id: string) => db.prepare(`SELECT id,enabled,config,deadline FROM sources WHERE id=?
+  AND json_extract(config,'$.provider')='program'`).get(id) as Program | undefined;
+const programConfig = (row: Program) => JSON.parse(row.config) as { url: string; name: string; institute: string };
+
+/**
+ * Queues an email about new text on a watched research program's page for every profile with email that looks for
+ * research or internships and has not hidden the program. Profiles sharing an address get one email (see batch).
+ */
+export function enqueueProgramUpdate(db: DB, sourceId: string, listingId: string, at: string, lines: string[]) {
+  for (const row of db.prepare("SELECT * FROM profiles ORDER BY created_at,id").all() as ProfileRow[]) {
+    if (!prefs(row).email || !wantsPrograms(row)) continue;
+    const visible = registerCompanyKey(db).prepare(`SELECT 1 FROM listings l JOIN matches m ON m.listing_id=l.id
+      WHERE m.profile_id=? AND l.id=? AND ${visibleSql("m.profile_id", "l")}`).get(row.id, listingId);
+    if (visible) queue(db, row.id, "program", { subject: sourceId, occurrence: sourceId + "@" + at, lines: lines.slice(0, 10) }, at);
+  }
+}
+
+/** Days from the profile's local today to a YYYY-MM-DD deadline: 0 on the day, negative once it passed. */
+function daysLeft(deadline: string, now: string, timezone: string) {
+  return Math.round((Date.parse(deadline) - Date.parse(local(now, timezone).date)) / DAY);
+}
+/** "week" from 7 days before the deadline, "day" on the day before and the day itself; null otherwise. */
+function deadlineWindow(deadline: string, now: string, timezone: string): "week" | "day" | null {
+  const days = daysLeft(deadline, now, timezone);
+  return days < 0 || days > 7 ? null : days <= 1 ? "day" : "week";
+}
+
 function ghost(db: DB, pid: string, app: App, cutoff: string, now: string) {
   const updated = db.prepare(`UPDATE applications SET stage='Ghosted',version=version+1,moved_at=? WHERE
     id=? AND profile_id=? AND version=? AND stage=? AND stage IN ${active} AND moved_at<=?
@@ -95,6 +128,14 @@ function plan(db: DB, row: ProfileRow, now: string) {
     const recent = new Date(ms - 7 * DAY).toISOString();
     for (const app of db.prepare(closedSelect + " AND l.closed_at>?").all(row.id, recent) as Closed[]) {
       queue(db, row.id, "closed", { subject: app.id, occurrence: app.closed_at }, now);
+    }
+  }
+  if (wantsPrograms(row)) {
+    const programs = db.prepare(`SELECT id,enabled,config,deadline FROM sources WHERE enabled=1 AND deadline IS NOT NULL
+      AND json_extract(config,'$.provider')='program'`).all() as Program[];
+    for (const program of programs) {
+      const window = deadlineWindow(program.deadline!, now, p.timezone);
+      if (window) queue(db, row.id, "deadline", { subject: program.id, occurrence: program.id + "/" + program.deadline + "/" + window, window }, now);
     }
   }
   const horizon = new Date(ms + 9 * DAY).toISOString();
@@ -291,6 +332,24 @@ function section(db: DB, r: Row, holder: ProfileRow, now: string): Section | nul
     const month = reportedMonth(data.occurrence);
     return { ...base, subject: "Your " + monthName(month) + " Shortlist report", lead: reportItems(db, pid, month, now, p) };
   }
+  if (r.kind === "program" || r.kind === "deadline") {
+    const program = programRow(db, data.subject);
+    if (!program || !program.enabled || !wantsPrograms(holder)) return null;
+    const config = programConfig(program);
+    if (r.kind === "program") {
+      const lines = data.lines ?? [];
+      return { ...base, primary: true, subject: "Research program update: " + config.name, lead: [
+        { label: config.name + " · " + config.institute + ": new text on the program page. Check it for dates and how to apply.", url: config.url },
+        ...lines.map(line => ({ label: "“" + line + "”" }))] };
+    }
+    // Only the window still current for the deadline still set, so a changed or passed deadline sends nothing.
+    if (!program.deadline || data.occurrence !== program.id + "/" + program.deadline + "/" + data.window
+      || deadlineWindow(program.deadline, now, p.timezone) !== data.window) return null;
+    const days = daysLeft(program.deadline, now, p.timezone);
+    const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
+    return { ...base, primary: true, subject: "Deadline " + when + ": " + config.name, lead: [
+      { label: config.name + " · " + config.institute + ": applications close " + when + " (" + program.deadline + ").", url: config.url }] };
+  }
   if (r.kind === "listing" || r.kind === "watch") {
     const l = registerCompanyKey(db).prepare(openMatch).get(pid, data.subject) as Open | undefined;
     if (!l) return null;
@@ -350,6 +409,7 @@ function compose(sections: Section[]): Notice | null {
 const combinable: Record<string, { kinds: string[]; slot: "occurrence" | "subject" }> = {
   digest: { kinds: ["digest"], slot: "occurrence" }, top: { kinds: ["top"], slot: "occurrence" },
   summary: { kinds: ["summary"], slot: "occurrence" }, report: { kinds: ["report"], slot: "occurrence" },
+  program: { kinds: ["program"], slot: "occurrence" }, deadline: { kinds: ["deadline"], slot: "occurrence" },
   listing: { kinds: ["listing", "watch"], slot: "subject" }, watch: { kinds: ["listing", "watch"], slot: "subject" },
 };
 
@@ -387,6 +447,11 @@ function notice(db: DB, rows: ReturnType<typeof batch>, now: string): Notice | n
   const [first] = rows;
   if (!first) return null;
   if (!combinable[first.row.kind]) return reminder(db, first.row, prefs(first.holder), now);
+  // A program belongs to the workspace, so profiles sharing the email would only repeat it: one copy, from the first eligible.
+  if (first.row.kind === "program" || first.row.kind === "deadline") {
+    const part = rows.map(({ row, holder }) => section(db, row, holder, now)).find(Boolean);
+    return part ? { subject: part.subject, items: part.lead } : null;
+  }
   return compose(rows.flatMap(({ row, holder }) => section(db, row, holder, now) ?? []));
 }
 

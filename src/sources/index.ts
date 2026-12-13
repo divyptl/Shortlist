@@ -2,6 +2,7 @@ import { locationCountry, structuredCountry } from "../shared/countries";
 import { Candidate, ListingInput, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
 import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonomy";
 import { alertLinks } from "./email-alerts";
+import { readProgramPage } from "./programs";
 import { seasonLabel, seasonMatch } from "./season";
 import { starters } from "../features/settings/boards";
 import { titleMatches } from "../shared/titles";
@@ -386,7 +387,21 @@ const recruitee = adapter("recruitee", async function* (config, context) {
   }
 });
 
-const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow, remoteok, usajobs, "email-alerts": emailAlerts, smartrecruiters, workable, recruitee };
+/**
+ * One research program's official page, read as text. It always yields one listing standing for the program; sync
+ * compares the text with what was stored to notice new lines about applications or dates.
+ */
+const program = adapter("program", async function* (config, context) {
+  const value = config as Extract<Config, {provider:"program"}>;
+  const description = await readProgramPage(value.url, context.fetch, context.signal, context.resolveHost);
+  const parsed = Candidate.safeParse(clipped({ externalId: `program:${value.url}`, title: value.name, company: value.institute, location: null, country: value.country, remote: false,
+    opportunity: opportunity(value.name) ?? "research", experience: "student", requirements: [], description, url: value.url, pay: null, postedAt: null }));
+  // One listing stands for the program, so a page that can't be stored is an error rather than a silent skip.
+  if (!parsed.success) throw new SourceError("This program's details could not be saved. Check its name and link.");
+  yield parsed.data;
+});
+
+const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow, remoteok, usajobs, "email-alerts": emailAlerts, smartrecruiters, workable, recruitee, program };
 export function getAdapter(provider: SourceAdapter["provider"]): SourceAdapter { return registry[provider]; }
 export function canonicalKey(listing: Partial<ListingData> & {url?: string | null}): string {
   if (!listing.url) return `manual:${crypto.randomUUID()}`;

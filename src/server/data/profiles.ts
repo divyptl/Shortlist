@@ -83,8 +83,8 @@ export function setWatch(id: string, company: string, watch: boolean) {
   }).immediate();
 }
 
-function unpackSource({ configKey: _key, ...source }: typeof sources.$inferSelect) {
-  void _key;
+function unpackSource({ configKey: _key, programChanges: _changes, ...source }: typeof sources.$inferSelect) {
+  void _key; void _changes;
   return source;
 }
 

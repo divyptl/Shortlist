@@ -4,6 +4,7 @@ import * as React from "react";
 import { SourceSettings } from "./sources";
 import { CaptureSettings } from "./capture";
 import { AutomationSettings } from "./automation";
+import { ResearchPrograms } from "./research-programs";
 import { HiddenPanel } from "./hidden";
 import { ContactsPanel } from "./contacts";
 import { TemplatesPanel } from "./templates";
@@ -74,6 +75,8 @@ export function Settings({ profile }: { profile: ProfileData }) {
       </header>
 
       <SourceSettings key={sourcesVersion} profile={currentProfile} notify={setNotice} />
+
+      <ResearchPrograms profile={currentProfile} notify={setNotice} onChange={() => setSourcesVersion(version => version + 1)} />
 
       <AutomationSettings profile={currentProfile} notify={setNotice} onSourcesAdded={() => setSourcesVersion(version => version + 1)} />
 

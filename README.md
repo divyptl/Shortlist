@@ -139,6 +139,14 @@ Search shortcuts open other platforms in a new tab. The [summer internships](htt
 - **Not interested and hidden companies:** **Not interested** hides one job, and **Hide <company>** (after a confirmation) hides every job from that company, matched by name so "Acme", "Acme Inc." and "ACME, LLC" count as one. Legal suffixes such as Inc, LLC, LLP, Ltd, GmbH, AG, SA, SE, NV, AB, Oy, SpA, SRL, SAS and Pty are ignored. Hidden jobs leave Jobs, Today, job emails, top matches and the email filter preview for that profile; applications you already track stay. Both have **Undo**, and **Settings → Hidden jobs and companies** lists hidden companies to show again.
 - **Watch companies:** **Watch** on a Jobs card, or **Watch companies** in **Resume & alerts** (one per line), emails you as soon as a watched company posts a job matching 50% or more that passes your title filters, whatever your email frequency, outside quiet hours. "Google" also covers "Google Cloud". If the job also passes your email filters, it still appears in your digest, and with instant emails the two arrive as one email. **Watched companies only** on Jobs narrows the list to them.
 
+### Research programs (IITs, NITs and science academies)
+
+Summer research internships and fellowships such as IIT Kanpur's SURGE or the Science Academies' Summer Research Fellowship are announced on each institute's own page, not on job boards. In **Settings → Research programs**, add the suggested official pages with one click, or paste any program page (a professor's lab page or an institute's internships page works too).
+
+Shortlist reads each page twice a day. When new text about applications, deadlines, results or dates appears, the program moves to the top of **Jobs** (as a Research or Internship opportunity) and profiles that look for research or internships get an email quoting the new lines. Changes to today's date, visitor counters and "last updated" stamps are ignored. Set a program's application deadline to get reminders 7 days and 1 day before.
+
+Only public web pages are read: not PDFs, not pages that need JavaScript to show their text, and not sites that block automatic visits (each shows the reason in the list). Pages on your own network are refused. Dates and rules change every year, so always confirm them on the official page.
+
 ### People you know (LinkedIn contacts)
 
 Shortlist cannot connect to your LinkedIn account. LinkedIn offers no API that lets a personal, self-hosted app read your connections or send messages, and signing in as you or scraping LinkedIn would break its terms and could get your account restricted. Instead, it uses the connections file LinkedIn lets every member download, and it never contacts LinkedIn.

@@ -133,7 +133,7 @@ it("adds hiding, contacts, templates and combined email to a fresh workspace and
 
 it("tracks failing sources: existing failures count from their latest attempt, removal reasons and the setting default on", () => {
   const journal = JSON.parse(readFileSync(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8")) as { entries: Array<{ tag: string }> };
-  expect(journal.entries.at(-1)?.tag).toBe("0009_source_health");
+  expect(journal.entries.map(entry => entry.tag)).toContain("0009_source_health");
   const db = new DatabaseSync(":memory:");
   try {
     for (const { tag } of journal.entries) {
@@ -150,5 +150,18 @@ it("tracks failing sources: existing failures count from their latest attempt, r
       { id: "failing", failing_since: "2027-01-02T00:00:00.000Z" }, { id: "healthy", failing_since: null }, { id: "never-tried", failing_since: null }]);
     expect(db.prepare("SELECT reason FROM removed_sources").get()).toEqual({ reason: null });
     expect(db.prepare("SELECT prune_failing FROM workspace").get()).toEqual({ prune_failing: 1 });
+  } finally { db.close(); }
+});
+
+it("adds program deadlines and noticed changes as empty columns, keeping every source", () => {
+  const journal = JSON.parse(readFileSync(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8")) as { entries: Array<{ tag: string }> };
+  expect(journal.entries.at(-1)?.tag).toBe("0010_programs");
+  const db = new DatabaseSync(":memory:");
+  try {
+    for (const { tag } of journal.entries) {
+      if (tag === "0010_programs") db.exec("INSERT INTO sources (id, config_key, config, next_poll_at) VALUES ('s', 'k', '{}', '2027-01-01T00:00:00.000Z')");
+      for (const step of readFileSync(new URL(`../../drizzle/${tag}.sql`, import.meta.url), "utf8").split("--> statement-breakpoint")) db.exec(step);
+    }
+    expect(db.prepare("SELECT id, deadline, program_changes FROM sources").all()).toEqual([{ id: "s", deadline: null, program_changes: null }]);
   } finally { db.close(); }
 });

@@ -29,6 +29,7 @@ export function sourceName(source: Pick<Source, "config">) {
   if (config.provider === "remoteok") return "Remote OK";
   if (config.provider === "usajobs") return `USAJOBS · ${config.query}${config.location ? ` · ${config.location}` : ""}`;
   if (config.provider === "email-alerts") return `Email alerts · ${config.mailbox}`;
+  if (config.provider === "program") return `Research program · ${config.name}`;
   return `${boardLabels[config.provider]} · ${config.slug}`;
 }
 

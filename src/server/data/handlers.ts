@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, RemovedSource, SourceConfig, SourcePatch, WatchInput, WebUrl, WorkspacePatch } from "../../contracts/types";
+import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, ProgramDeadline, RemovedSource, SourceConfig, SourcePatch, WatchInput, WebUrl, WorkspacePatch } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
 import { autoMaintainSources, automationStatus } from "../integration/discovery";
 import { recentlyRemovedSources } from "../integration/prune";
+import { assertNewProgram, listPrograms, setProgramDeadline } from "./programs";
 import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
@@ -47,8 +48,11 @@ export const sourcesPost = endpoint(async req => {
   if (config.provider === "email-alerts" && !alertImportStatus().enabled) {
     return failure("conflict", "Email alert import is experimental and off. Set ALERT_IMPORT_ENABLED=true in .env and restart Shortlist.");
   }
+  if (config.provider === "program") assertNewProgram(config.url);
   return data(createSource(config), 201);
 });
+export const programsGet = endpoint(() => data(listPrograms()));
+export const programPatch = endpoint(async (req, { id }) => data(setProgramDeadline(Id.parse(id), (await parse(ProgramDeadline, req)).deadline)));
 export const sourcePatch = endpoint(async (req, { id }) => data(enableSource(Id.parse(id), (await parse(SourcePatch, req)).enabled)));
 export const sourceDelete = endpoint((_, { id }) => {
   deleteSource(Id.parse(id));

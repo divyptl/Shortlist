@@ -31,6 +31,10 @@ export const sources = sqliteTable("sources", {
   backoffUntil: text("backoff_until"),
   /** When the current run of failed syncs began; null while the source is healthy. */
   failingSince: text("failing_since"),
+  /** Research programs: the application deadline as YYYY-MM-DD. */
+  deadline: text(),
+  /** Research programs: the new lines found by the latest noticed change, as a JSON array. */
+  programChanges: text("program_changes"),
 }, t => [check("failures_nonnegative", sql`${t.consecutiveFailures} >= 0`)]);
 /** Sources the user deleted or Shortlist removed for failing, so automation never adds them back. */
 export const removedSources = sqliteTable("removed_sources", {

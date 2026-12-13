@@ -4,7 +4,7 @@ import { z } from "zod";
 export const Stage = z.enum(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer", "Accepted", "Rejected", "Ghosted", "Withdrawn"]);
 export const Opportunity = z.enum(["internship", "full-time", "part-time", "co-op", "research", "freelance"]);
 export const Experience = z.enum(["student", "entry", "mid", "senior", "lead"]);
-export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow", "remoteok", "usajobs", "email-alerts", "smartrecruiters", "workable", "recruitee"]);
+export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow", "remoteok", "usajobs", "email-alerts", "smartrecruiters", "workable", "recruitee", "program"]);
 export const Id = z.uuid();
 export const Instant = z.iso.datetime({ precision: 3 });
 const label = z.string().trim().min(1).max(240);
@@ -81,6 +81,9 @@ export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("workable"), slug }),
   // Recruitee boards live on a subdomain, so the name must also be a valid DNS label.
   z.strictObject({ provider: z.literal("recruitee"), slug: slug.regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/) }),
+  // A research program's official page, watched for new text about applications and dates.
+  z.strictObject({ provider: z.literal("program"), url: WebUrl.max(2000), name: z.string().trim().min(1).max(160), institute: z.string().trim().min(1).max(120),
+    country: Country.nullable().default(null) }),
 ]);
 export const ListingInput = z.strictObject({
   title: label, company: label, location: label.nullable(), country: Country.nullable().default(null), remote: z.boolean().nullable(),
@@ -102,6 +105,19 @@ export const SourceStatus = SourceRecord.extend({
   consecutiveFailures: count, backoffUntil: Instant.nullable(), lastError: z.string().nullable(),
   /** When the current run of failed syncs began; null while healthy. */
   failingSince: Instant.nullable().default(null),
+  /** Research programs only: the application deadline you set, as a calendar date. */
+  deadline: z.iso.date().nullable().default(null),
+});
+/** Sets or clears a research program's application deadline. */
+export const ProgramDeadline = z.strictObject({ deadline: z.iso.date().nullable() });
+/** A watched research program: its source, and the listing that stands for it once the page was read. */
+export const ProgramStatus = z.strictObject({
+  source: SourceStatus,
+  listingId: Id.nullable(),
+  /** When Shortlist last noticed new text about applications or dates; the first successful read until then. */
+  changedAt: Instant.nullable(),
+  /** The new lines found on that change, newest change only. */
+  changes: z.array(z.string().max(500)).max(20),
 });
 /** A source Shortlist removed on its own because it kept failing. */
 export const RemovedSource = z.strictObject({ config: SourceConfig, removedAt: Instant, reason: z.string() });
@@ -141,6 +157,8 @@ export interface AdapterContext {
   credentials?: Readonly<{ appId: string; appKey: string }>;
   /** Email alert import: reads recent messages from the named mailbox. Never fetches links. */
   readMailbox?: (mailbox: string, signal: AbortSignal) => AsyncIterable<AlertMessage>;
+  /** Research programs: resolves a host name to its addresses, so private networks are refused. Tests pass their own. */
+  resolveHost?: (hostname: string) => Promise<string[]>;
 }
 /** Page details sent by the browser extension. JSON-LD is the page's own schema.org JobPosting, if any. */
 export const CaptureInput = z.strictObject({

@@ -41,6 +41,7 @@ function sourceLabel(source: Pick<SourceStatusData, "config">): string {
   if (config.provider === "remoteok") return "Remote OK remote jobs";
   if (config.provider === "usajobs") return `USAJOBS · ${config.query}${config.location ? ` · ${config.location}` : ""}`;
   if (config.provider === "email-alerts") return `Email alerts · ${config.mailbox}`;
+  if (config.provider === "program") return `Research program · ${config.name} · ${config.institute}`;
   return `${providerLabel(config.provider)} · ${config.slug}${config.provider === "lever" ? ` · ${config.region.toUpperCase()}` : ""}`;
 }
 const boardConfigs = (sources: SourceStatusData[]) => sources.map(s => s.config).filter(isBoardConfig);
@@ -324,5 +325,7 @@ function buildConfig(provider: Provider, slug: string, region: "global" | "eu", 
   if (provider === "adzuna") return /^[a-z]{2}$/.test(country) && query.trim() ? { provider, country, query: query.trim() } : null;
   if (provider === "usajobs") return query.trim() ? { provider, query: query.trim(), location: place.trim() || null } : null;
   if (provider === "email-alerts") return mailbox.trim() ? { provider, mailbox: mailbox.trim() } : null;
+  // Research programs are added in their own panel, with a name and an institute.
+  if (provider === "program") return null;
   return { provider };
 }

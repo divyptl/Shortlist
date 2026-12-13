@@ -4,7 +4,8 @@ import type { z } from "zod";
 import { Candidate, SourceError, type SourceConfig } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { listings, matches, origins, sources } from "../../db/schema";
-import { alertImportStatus, enqueueListingMatch, LOWEST_ALERT_SCORE, mailboxReader } from "../../notifications";
+import { alertImportStatus, enqueueListingMatch, enqueueProgramUpdate, LOWEST_ALERT_SCORE, mailboxReader } from "../../notifications";
+import { programChanges } from "../../sources/programs";
 import { listProfiles } from "../data/profiles";
 import { canonicalKey, getAdapter, scoreListing, truncated } from "../../sources";
 import { failure, rateLimited } from "./http";
@@ -12,8 +13,11 @@ import { NOT_FOUND_ERROR } from "../../shared/source-health";
 
 type Config = z.infer<typeof SourceConfig>;
 const minute = 60000;
-/** Company boards poll hourly; feeds and searches every six hours; Adzuna, whose free key has small call limits, every twelve. */
-export const interval = (config: Config) => (COMPLETE_BOARDS.has(config.provider) ? 60 : config.provider === "adzuna" ? 720 : 360) * minute;
+/**
+ * Company boards poll hourly; feeds and searches every six hours; Adzuna, whose free key has small call limits, and research
+ * program pages, which change a few times a year on institute servers, every twelve.
+ */
+export const interval = (config: Config) => (COMPLETE_BOARDS.has(config.provider) ? 60 : config.provider === "adzuna" || config.provider === "program" ? 720 : 360) * minute;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
@@ -21,7 +25,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
  * email filters (70% or more by default), or is at a watched company (50% or more), is queued for email unless hidden;
  * a source's first sync passes false, so postings that were already open don't flood the inbox.
  */
-function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string, alert: boolean) {
+function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string, alert: boolean, provider: Config["provider"]) {
   const db = orm();
   const { externalId, ...fetched } = candidate;
   const key = canonicalKey(fetched);
@@ -32,6 +36,11 @@ function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: 
   // A source that fetches descriptions for only some postings (SmartRecruiters) leaves the rest empty; keep what was stored.
   const content = existing?.description && !fetched.description ? { ...fetched, description: existing.description, requirements: existing.requirements } : fetched;
   const id = existing?.id ?? randomUUID();
+  // A research program is one listing whose page changes: new lines about applications or dates count as a change,
+  // which moves it to the top of Jobs (by its posted time) and, after the first read, emails the profiles that want it.
+  const program = provider === "program";
+  const changes = program && existing ? programChanges(existing.description, content.description) : [];
+  if (program) content.postedAt = !existing || changes.length ? seenAt : existing.postedAt ?? existing.firstSeenAt;
   const firstSeenAt = existing?.firstSeenAt ?? seenAt;
   if (existing) {
     db.update(listings).set({ ...content, lastSeenAt: seenAt, closedAt: null }).where(eq(listings.id, id)).run();
@@ -46,11 +55,15 @@ function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: 
     db.insert(matches).values({ ...match, profileId: profile.id, listingId: id, matchedAt: seenAt, sortAt })
       .onConflictDoUpdate({ target: [matches.profileId, matches.listingId], set: { ...match, sortAt } }).run();
     // The profile's email filters, watched companies and hidden lists decide; scores below 50%, the lowest minimum either uses, skip the lookup.
-    if (alert && !existing && match.score >= LOWEST_ALERT_SCORE) enqueueListingMatch(getDb(), profile.id, id, seenAt);
+    if (alert && !existing && !program && match.score >= LOWEST_ALERT_SCORE) enqueueListingMatch(getDb(), profile.id, id, seenAt);
+  }
+  if (changes.length) {
+    db.update(sources).set({ programChanges: JSON.stringify(changes) }).where(eq(sources.id, sourceId)).run();
+    if (alert) enqueueProgramUpdate(getDb(), sourceId, id, seenAt, changes);
   }
 }
 
-export async function syncSource(id: string, fetcher: typeof fetch = fetch): Promise<Response> {
+export async function syncSource(id: string, fetcher: typeof fetch = fetch, resolveHost?: (hostname: string) => Promise<string[]>): Promise<Response> {
   const db = getDb();
   const started = Date.now();
   const claim = db.transaction(() => {
@@ -71,8 +84,8 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
   let processed = 0;
   const signal = AbortSignal.timeout(4 * minute);
   try {
-    for await (const candidate of getAdapter(config.provider).fetch(config, { fetch: fetcher, signal, credentials, readMailbox: alerts })) {
-      db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started), claim.lastSuccessAt !== null)).immediate();
+    for await (const candidate of getAdapter(config.provider).fetch(config, { fetch: fetcher, signal, credentials, readMailbox: alerts, resolveHost })) {
+      db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started), claim.lastSuccessAt !== null, config.provider)).immediate();
       processed++;
     }
     orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null, failingSince: null })
@@ -84,7 +97,7 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
     const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
     const resume = iso(Math.min(Date.now() + delay, Date.UTC(9999, 11, 31)));
-    const message = missingSetup(config, credentials, alerts) ?? failureMessage(error);
+    const message = missingSetup(config, credentials, alerts) ?? failureMessage(error, config.provider);
     orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message,
       failingSince: claim.failingSince ?? iso(started) })
       .where(eq(sources.id, id)).run();
@@ -139,8 +152,14 @@ export async function syncDueSources() {
 }
 
 /** A short, actionable reason for a failed sync. Provider details stay out of the message. */
-export function failureMessage(error: unknown) {
+export function failureMessage(error: unknown, provider?: Config["provider"]) {
   const text = error instanceof SourceError ? error.message : "";
+  if (provider === "program") {
+    if (/HTTP 404|HTTP 410/.test(text)) return "This page wasn’t found. Check the link, or remove this program.";
+    if (/HTTP 40[13]/.test(text)) return "This website refused Shortlist’s visit. Check the page yourself, or try another page for the program.";
+    // The page reader's own messages already say what to do.
+    if (text && !/HTTP \d|aborted|timed? ?out|too large/i.test(text)) return text;
+  }
   if (/HTTP 404/.test(text)) return NOT_FOUND_ERROR;
   if (/HTTP 429/.test(text)) return "The provider asked Shortlist to slow down. It will retry automatically.";
   if (/HTTP 5\d\d|aborted|timed? ?out/i.test(text)) return "The provider didn’t respond in time. It will retry automatically.";
