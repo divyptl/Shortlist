@@ -36,3 +36,8 @@
 .pf-more > p { margin: var(--space-1) 0 var(--space-4); color: var(--muted); font-size: var(--type-caption); }
 .pf-more[open] > summary { margin-bottom: var(--space-1); }
 .pf-grid > .pf-actions { grid-column: 1 / -1; }
+.pf-filters { display: grid; gap: var(--space-3); grid-column: 1 / -1; min-inline-size: 0; margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1px solid var(--line); }
+.pf-filters legend { float: left; width: 100%; padding: 0; color: var(--text); font-weight: 560; }
+.pf-filters legend + * { clear: both; }
+.pf-preview { margin: 0; color: var(--secondary); font-size: var(--type-caption); line-height: var(--leading-body); }
+.pf-preview strong { color: var(--text); font-weight: 600; }

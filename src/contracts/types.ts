@@ -33,6 +33,14 @@ export const Preferences = z.strictObject({
   notifyClosed: z.boolean().default(true),
   /** Email the top new matches once a day at the digest time, even when frequency is instant or weekly. */
   dailyTopMatches: z.boolean().default(false),
+  /** Job emails only for titles naming one of these roles, with synonyms ("SDE" covers Software Engineer). Empty: any title. */
+  alertTitles: z.array(label).max(20).default([]),
+  /** Job emails never for titles containing one of these words or phrases, such as Senior. Wins over alertTitles. */
+  alertExclude: z.array(label).max(20).default([]),
+  /** Lowest match score that sends a job email. */
+  alertMinScore: z.int().min(50).max(100).default(70),
+  /** Most jobs listed in one digest email, best match first. */
+  alertMaxItems: z.int().min(5).max(100).default(25),
 });
 export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
 /** The hiring season a search targets, such as Summer 2027. Postings that name another season or year rank lower. */
@@ -177,6 +185,13 @@ export const Today = z.strictObject({
     score: z.int().min(70).max(100), matchedAt: Instant, trackedIn: z.array(label).default([]) })),
   goal: z.strictObject({ target: z.int().min(1).max(100).nullable(), done: count }),
 });
+/** Email filters to try before saving them. Absent values use the defaults. */
+export const AlertPreviewQuery = z.strictObject({
+  titles: Preferences.shape.alertTitles, exclude: Preferences.shape.alertExclude,
+  minScore: z.coerce.number().int().min(50).max(100).default(70),
+});
+/** Of the open listings first seen in the last `days` days scoring 50% or more (`matching`), how many the filters would email. */
+export const AlertPreview = z.strictObject({ days: count, matching: count, emailed: count, examples: z.array(label).max(5) });
 export const ImportPreview = z.strictObject({
   format: z.enum(["csv", "json"]), toInsert: count, unchanged: count, issueCount: count,
   issues: z.array(z.strictObject({

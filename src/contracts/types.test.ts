@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, Instant } from "./types";
 import { defaultPreferences } from "../shared/preferences";
-import { AddApplication, Backup, CalendarEvent, Money, MoveStage, Preferences, SourceConfig, Stage, WebUrl, Workspace } from "./types";
+import { AddApplication, AlertPreviewQuery, Backup, CalendarEvent, Money, MoveStage, Preferences, SourceConfig, Stage, WebUrl, Workspace } from "./types";
 
 const id = "1a000000-0000-4000-8000-000000000001";
 describe("tracker contracts", () => {
@@ -19,7 +19,8 @@ describe("tracker contracts", () => {
   });
   it("creates valid defaults for the supplied time zone", () => {
     expect(defaultPreferences("Asia/Kolkata")).toEqual({ timezone: "Asia/Kolkata", email: null,
-      frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false });
+      frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false,
+      alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25 });
     expect(() => defaultPreferences("Invalid/Zone")).toThrow();
   });
   it("starts a saved application and permits each pipeline destination", () => {
@@ -35,6 +36,18 @@ describe("tracker contracts", () => {
     expect(Preferences.safeParse(p).success).toBe(true);
     expect(Preferences.safeParse({ ...p, timezone: "Local" }).success).toBe(false);
     expect(Preferences.safeParse({ ...p, quietHours: { start: "22:00", end: "22:00" } }).success).toBe(false);
+  });
+  it("bounds the email filters", () => {
+    const p = defaultPreferences("UTC");
+    const ok = (changes: object) => Preferences.safeParse({ ...p, ...changes }).success;
+    expect(ok({ alertTitles: ["SDE", "Software Engineer"], alertExclude: ["Senior"], alertMinScore: 50, alertMaxItems: 100 })).toBe(true);
+    expect(Preferences.parse({ ...p, alertTitles: ["  SDE  "] }).alertTitles).toEqual(["SDE"]);
+    for (const changes of [{ alertTitles: Array(21).fill("SDE") }, { alertExclude: [""] }, { alertMinScore: 49 }, { alertMinScore: 101 },
+      { alertMinScore: 70.5 }, { alertMaxItems: 4 }, { alertMaxItems: 101 }, { alertTitles: null }]) expect(ok(changes), JSON.stringify(changes)).toBe(false);
+    expect(AlertPreviewQuery.parse({ titles: [], exclude: [] })).toEqual({ titles: [], exclude: [], minScore: 70 });
+    expect(AlertPreviewQuery.parse({ titles: ["SDE"], exclude: [], minScore: "85" }).minScore).toBe(85);
+    expect(AlertPreviewQuery.safeParse({ titles: [], exclude: [], minScore: "abc" }).success).toBe(false);
+    expect(AlertPreviewQuery.safeParse({ titles: [], exclude: [], extra: 1 }).success).toBe(false);
   });
   it("requires comparable units for monetary values", () => {
     expect(Money.safeParse({ amount: 0, currency: "INR", period: "month" }).success).toBe(true);
@@ -58,7 +71,8 @@ describe("tracker contracts", () => {
   });
   it("reads stored preferences and backups written before newer fields existed", () => {
     const p = { email: null, frequency: "weekly", timezone: "Asia/Kolkata", quietHours: null, ghostAfterDays: null, followUpDays: 14 };
-    expect(Preferences.parse(p)).toMatchObject({ dailyTopMatches: false, notifyClosed: true });
+    expect(Preferences.parse(p)).toMatchObject({ dailyTopMatches: false, notifyClosed: true,
+      alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25 });
     expect(Workspace.parse({ activeProfileId: null }).autoSources).toBe(true);
     const backup = { formatVersion: 1, profiles: [], activeProfileId: null, listings: [], applications: [], transitions: [], events: [], origins: [],
       sources: [{ id, enabled: true, config: { provider: "greenhouse", slug: "acme" } }] };

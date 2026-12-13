@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, Trash2, Upload } from "lucide-react";
 import type { z } from "zod";
 import { api } from "@/client/api";
-import { Opportunity, type ProfileData, type ProfileInput, type Season } from "@/contracts/types";
+import { type AlertPreview, Opportunity, type ProfileData, type ProfileInput, type Season } from "@/contracts/types";
 import { ProfileEditor } from "@/features/onboarding";
 import { MailSettings } from "@/features/settings/mail";
 import { Button, Field } from "@/ui/primitives";
@@ -128,30 +128,82 @@ function SearchCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
   </form>;
 }
 
+const splitList = (value: string) => [...new Set(value.split(/[,\n]/).map(item => item.trim()).filter(Boolean))];
+const wholeNumber = (value: string, min: number, max: number) => /^\d+$/.test(value.trim()) && Number(value) >= min && Number(value) <= max;
+type Preview = z.infer<typeof AlertPreview>;
+/** The title list limits the server enforces, checked here so the preview and Save agree. */
+function titleProblem(titles: string[], exclude: string[]) {
+  if (titles.length > 20 || exclude.length > 20) return "Enter up to 20 titles in each list.";
+  if ([...titles, ...exclude].some(title => title.length > 240)) return "Each title can be up to 240 characters.";
+  return "";
+}
+
 function AlertsCard({ profile, onSaved }: { profile: ProfileData; onSaved: (profile: ProfileData) => void }) {
-  const [email, setEmail] = useState(profile.preferences.email ?? "");
-  const [frequency, setFrequency] = useState(profile.preferences.frequency);
+  const prefs = profile.preferences;
+  const [email, setEmail] = useState(prefs.email ?? "");
+  const [frequency, setFrequency] = useState(prefs.frequency);
+  const [titles, setTitles] = useState(prefs.alertTitles.join(", "));
+  const [exclude, setExclude] = useState(prefs.alertExclude.join(", "));
+  const [minScore, setMinScore] = useState(String(prefs.alertMinScore));
+  const [maxItems, setMaxItems] = useState(String(prefs.alertMaxItems));
+  const [preview, setPreview] = useState<Preview | "error" | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const scoreValid = wholeNumber(minScore, 50, 100);
+  const problem = titleProblem(splitList(titles), splitList(exclude));
+  useEffect(() => {
+    if (!scoreValid || problem) return;
+    let current = true;
+    const query = new URLSearchParams({ minScore: minScore.trim() });
+    splitList(titles).forEach(title => query.append("titles", title));
+    splitList(exclude).forEach(word => query.append("exclude", word));
+    const timer = setTimeout(() => {
+      api<Preview>(`/api/profiles/${profile.id}/alert-preview?${query}`).then(next => { if (current) setPreview(next); }, () => { if (current) setPreview("error"); });
+    }, 300);
+    return () => { current = false; clearTimeout(timer); };
+  }, [profile.id, titles, exclude, minScore, scoreValid, problem]);
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const alertTitles = splitList(titles), alertExclude = splitList(exclude);
+    const invalid = titleProblem(alertTitles, alertExclude);
+    if (invalid) { setStatus(invalid); return; }
+    if (!scoreValid) { setStatus("Enter a minimum match from 50 to 100."); return; }
+    if (!wholeNumber(maxItems, 5, 100)) { setStatus("Enter 5 to 100 jobs per digest."); return; }
     setBusy(true); setStatus("");
     try {
       const input = toInput(profile);
       const next = await api<ProfileData>(`/api/profiles/${profile.id}`, { method: "PUT", body: JSON.stringify({
-        ...input, preferences: { ...input.preferences, email: email.trim() || null, frequency },
+        ...input, preferences: { ...input.preferences, email: email.trim() || null, frequency,
+          alertTitles, alertExclude, alertMinScore: Number(minScore), alertMaxItems: Number(maxItems) },
       }) });
       onSaved(next); setStatus(email.trim() ? "Saved. New matching postings will be emailed to you." : "Saved. Email alerts are off.");
     } catch (error) { setStatus(message(error)); }
     finally { setBusy(false); }
   }
   return <section className="pf-card" aria-labelledby="pf-alerts">
-    <header><h2 id="pf-alerts">Email alerts</h2><p>When a company opens a role that matches you well (70% or more), Shortlist emails you. Roles already open when a source is first added don’t trigger emails.</p></header>
+    <header><h2 id="pf-alerts">Email alerts</h2><p>When a company opens a role that passes your email filters ({prefs.alertMinScore}% match or more), Shortlist emails you. Roles already open when a source is first added don’t trigger emails.</p></header>
     <form className="pf-grid" onSubmit={event => void submit(event)}>
       <Field label="Send alerts to" hint="Leave blank to turn email off."><input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)}/></Field>
       <Field label="How often"><select value={frequency} onChange={event => setFrequency(event.target.value as typeof frequency)}>
         <option value="instant">As soon as a match is posted</option><option value="daily">Daily digest at 9:00</option><option value="weekly">Weekly digest, Mondays</option>
       </select></Field>
+      <fieldset className="pf-filters"><legend>Email filters</legend>
+        <p className="pf-note">These apply to job emails and the daily top matches. Your Jobs list and Today are not filtered.</p>
+        <div className="pf-grid">
+          <Field label="Only jobs titled" hint="Separate with commas, such as SDE, Data Scientist. SDE also covers Software Development Engineer, Software Engineer and SWE, not their managers or recruiters. Add words to narrow a role, such as SDE Intern. Leave blank for any title.">
+            <input value={titles} onChange={event => setTitles(event.target.value)} placeholder="Any title"/></Field>
+          <Field label="Never jobs titled" hint="Whole words, such as Senior, Principal, Staff, Manager. These win over the titles above.">
+            <input value={exclude} onChange={event => setExclude(event.target.value)} placeholder="None"/></Field>
+          <Field label="Minimum match" hint="From 50 to 100%. Daily top matches use it too when it is above 70%.">
+            <input type="number" inputMode="numeric" min="50" max="100" step="1" value={minScore} onChange={event => setMinScore(event.target.value)}/></Field>
+          <Field label="Most jobs per digest" hint="From 5 to 100. Best matches are listed first.">
+            <input type="number" inputMode="numeric" min="5" max="100" step="1" value={maxItems} onChange={event => setMaxItems(event.target.value)}/></Field>
+        </div>
+        <p className="pf-preview" aria-live="polite">{problem ? problem : !scoreValid ? "Enter a minimum match from 50 to 100 to see a preview."
+          : preview === "error" ? "Preview unavailable right now."
+          : preview ? <>In the last {preview.days} days, <strong>{preview.emailed}</strong> of {preview.matching} jobs matching 50% or more would have been emailed.
+            {preview.examples.length > 0 && <span> For example: {preview.examples.join(", ")}.</span>}</> : "Checking recent jobs…"}</p>
+      </fieldset>
       <div className="pf-actions"><Button type="submit" variant="primary" disabled={busy}>{busy ? "Saving…" : "Save"}</Button>{status && <span className="pf-status" role="status">{status}</span>}</div>
     </form>
     <details className="pf-mail"><summary>Email setup and test</summary><MailSettings profile={profile}/></details>

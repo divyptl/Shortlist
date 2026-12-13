@@ -1,6 +1,8 @@
 "use client";
 
 import {foundOn} from "@/features/pipeline/platforms";
+import { skillsUnset } from "@/features/pipeline/job-filters";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { ArrowUpRight, CalendarDays, CircleSlash, Clock3, Copy as CopyIcon, MapPin, MessageSquareReply, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
@@ -79,6 +81,7 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     <div className={styles.columns}><LoadingState label="Loading application details" rows={7}/><LoadingState label="Loading timeline" rows={4}/></div>;
   const { application, listing, events, history } = detail, { details } = application;
   const fit = detail.match?.fit ?? { met: [], missing: [], total: 0 };
+  const noSkills = !!detail.match && skillsUnset(detail.match.reasons);
   const sortedEvents = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   return <article className={styles.view}>
     <header className={styles.header}><div className={styles.title}>
@@ -118,8 +121,10 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
         <MessageTemplates source={{ title: listing.title, company: listing.company, stage: application.stage, contacts: details.contacts, history, events }} />
       </section>
       <section className={styles.card} aria-labelledby="skills-fit-title"><header><h2 id="skills-fit-title">{detail.match ? `Fits your preferences · ${detail.match.score}%` : "Preference score unavailable"}</h2>
-        <strong>{fit.total ? `You meet ${fit.met.length} of ${fit.total} requirements` : "No recognized requirements"}</strong></header>
-        {fit.total ? <div className={styles.skillFit}><div><h3>Requirements met by your profile</h3>{fit.met.length ? <ul>{fit.met.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>No listed requirements matched your skills yet.</p>}</div>
+        <strong>{!fit.total ? "No recognized requirements" : noSkills ? `Add skills to compare (${fit.total} listed)` : `You meet ${fit.met.length} of ${fit.total} requirements`}</strong></header>
+        {fit.total && noSkills ? <><p>Add skills or upload a resume in <Link href="/profile">your profile</Link> to see which of these you meet.</p>
+          <div className={`${styles.skillFit} ${styles.skillFitSingle}`}><div><h3>Requirements this listing names</h3><ul>{fit.missing.map(skill => <li key={skill}>{skill}</li>)}</ul></div></div></>
+          : fit.total ? <div className={styles.skillFit}><div><h3>Requirements met by your profile</h3>{fit.met.length ? <ul>{fit.met.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>No listed requirements matched your skills yet.</p>}</div>
           <div><h3>Requirements missing from your profile</h3>{fit.missing.length ? <ul>{fit.missing.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>You meet all recognized listing requirements.</p>}</div></div>
           : <p>We did not detect skills from this listing. Check the listing description for full details.</p>}
       </section>

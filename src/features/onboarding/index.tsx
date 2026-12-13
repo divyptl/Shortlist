@@ -104,7 +104,8 @@ function EditorForm({ profile, onSaved }: Props) {
       skills: String(data.get('skills') ?? '').split(/\r?\n/).map(skill => skill.trim()).filter(Boolean), graduationYear,
       remoteOnly: data.has('remoteOnly'),
       minimumPay: amount === null ? null : { amount, currency: text(data, 'currency').toUpperCase(), period: text(data, 'period') },
-      preferences: step === 1 ? prefs : {
+      // Starts from the saved preferences so fields edited elsewhere, such as the email filters, are kept.
+      preferences: step === 1 ? prefs : { ...(profile?.preferences ?? prefs),
         email: text(data, 'email') || null, frequency: text(data, 'frequency'), timezone: text(data, 'timezone'),
         quietHours: start || end ? { start, end } : null,
         followUpDays: optionalNumber(text(data, 'followUpDays')), ghostAfterDays: optionalNumber(text(data, 'ghostAfterDays')),
@@ -234,7 +235,7 @@ function EditorForm({ profile, onSaved }: Props) {
         </div>
         <label><input type="checkbox" name="notifyClosed" defaultChecked={prefs.notifyClosed} /> Email me when a saved posting closes</label>
         <label><input type="checkbox" name="dailyTopMatches" defaultChecked={prefs.dailyTopMatches} aria-describedby="daily-top-help" /> Email my top matches every day</label>
-        <span id="daily-top-help" className="ui-field-hint">Up to ten of this week&apos;s best open matches (50% or more) that you are not tracking yet, sent once a day from 9:00 your time, outside quiet hours. This is separate from the Daily frequency email, which only lists new matches of 70% or more.</span>
+        <span id="daily-top-help" className="ui-field-hint">Up to ten of this week&apos;s best open matches (50% or more) that you are not tracking yet, sent once a day from 9:00 your time, outside quiet hours. Your email filters apply, and a minimum above 70% replaces the 50% floor. This is separate from the Daily frequency email, which only lists new matches at or above your minimum (70% by default).</span>
       </fieldset>
       {error && <p className={styles.error} role="alert">{error}</p>}
       <footer>

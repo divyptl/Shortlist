@@ -62,3 +62,28 @@ it("polls Adzuna every twelve hours, searches and feeds every six, company board
   expect(interval({ provider: "remotive" }) / 3_600_000).toBe(6);
   expect(interval({ provider: "greenhouse", slug: "stripe" }) / 3_600_000).toBe(1);
 });
+
+it("queues job emails for new postings only after the first sync, using the profile's email filters", async () => {
+  const prefs = { ...defaultPreferences("UTC"), email: "me@example.com", alertTitles: ["SDE"], alertExclude: ["Senior"], alertMinScore: 50 };
+  saveProfile({ name: "India", preferences: prefs, opportunities: ["full-time"], roles: [], keywords: [], locations: [],
+    companies: [], experience: [], minimumPay: null, remoteOnly: false });
+  const src = createSource({ provider: "smartrecruiters", slug: "acme" });
+  const titles: Record<string, string> = { 1: "Software Engineer", 2: "SDE Intern", 3: "Senior SDE", 4: "Sales Development Executive", 5: "SWE, Payments" };
+  let listed = ["1"];
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (/postings\/\d+$/.test(url.pathname)) return json({ jobAd: { sections: { jobDescription: { text: "" } } } });
+    return json({ offset: 0, limit: 100, totalFound: listed.length, content: listed.map(id => ({ ...posting(Number(id)), name: titles[id] })) });
+  });
+  const db = state.shortlistDatabase!;
+  const queued = () => (db.prepare(`SELECT l.title FROM deliveries d JOIN listings l ON l.id=json_extract(d.payload,'$.subject')
+    WHERE d.kind='listing' ORDER BY l.title`).all() as { title: string }[]).map(r => r.title);
+  await sync(src.id, fetcher);
+  expect(queued()).toEqual([]);
+  listed = ["1", "2", "3", "4", "5"];
+  await sync(src.id, fetcher);
+  const scores = db.prepare("SELECT l.title,m.score FROM matches m JOIN listings l ON l.id=m.listing_id").all() as { title: string; score: number }[];
+  // The intern posting fails the full-time profile's type check, so it is below the minimum even though its title is wanted.
+  expect(Object.fromEntries(scores.map(s => [s.title, s.score]))).toMatchObject({ "SDE Intern": 0, "SWE, Payments": 50, "Senior SDE": 50 });
+  expect(queued()).toEqual(["SWE, Payments"]);
+});

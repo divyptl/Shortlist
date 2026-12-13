@@ -23,7 +23,7 @@ it("derives one country from explicit locations and preserves ambiguity", () => 
 
 it("uses the existing location weight with half credit, conflict cap and remote allowance", () => {
   const base = Profile.parse({ id: "00000000-0000-4000-8000-000000000001", createdAt: "2026-01-01T00:00:00.000Z",
-    name: "Internships", opportunities: ["internship"], roles: [], keywords: [], locations: [], remoteOnly: false,
+    name: "Internships", opportunities: ["internship"], roles: ["Intern"], keywords: [], locations: [], remoteOnly: false,
     experience: [], companies: [], minimumPay: null, preferences: defaultPreferences("UTC") });
   const listing = ListingInput.parse({ title: "Intern", company: "Acme", opportunity: "internship", location: null,
     remote: null, description: "", experience: null, pay: null, url: null, postedAt: null });
@@ -31,9 +31,12 @@ it("uses the existing location weight with half credit, conflict cap and remote 
   expect(listing.country).toBeNull();
   const profile = { ...base, countries: ["IN", "CA"] };
   expect(scoreListing(profile, { ...listing, country: "CA" }).score).toBe(100);
-  expect(scoreListing(profile, listing)).toMatchObject({ score: 79, reasons: expect.arrayContaining(["country: unknown; half credit"]) });
+  expect(scoreListing(profile, listing)).toMatchObject({ score: 88, reasons: expect.arrayContaining(["country: unknown; half credit"]) });
   expect(scoreListing(profile, { ...listing, country: "DE" }).score).toBe(49);
   expect(scoreListing({ ...profile, remoteOnly: true }, { ...listing, country: "DE", remote: true }).score).toBe(100);
+  // Without roles, keywords or skills, type and place alone stop short of a full match.
+  expect(scoreListing({ ...profile, roles: [] }, { ...listing, country: "CA" })).toMatchObject({ score: 89,
+    reasons: expect.arrayContaining(["role: not set; add roles or skills for sharper matches; score capped at 89"]) });
 });
 
 it("names every country from a fixed table so server and browser render the same list", () => {

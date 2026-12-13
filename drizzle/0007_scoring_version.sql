@@ -1,0 +1,1 @@
+ALTER TABLE `workspace` ADD `scoring_version` integer;

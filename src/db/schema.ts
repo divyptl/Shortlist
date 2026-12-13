@@ -16,6 +16,8 @@ export const workspace = sqliteTable("workspace", {
   calendarTokenHash: text("calendar_token_hash"), captureTokenHash: text("capture_token_hash"),
   mailLastTest: text("mail_last_test", { mode: "json" }).$type<z.infer<typeof MailTestOutcome>>(),
   autoSources: integer("auto_sources", { mode: "boolean" }).notNull().default(true),
+  /** The SCORING_VERSION stored matches were scored with; null before the first rescore. */
+  scoringVersion: integer("scoring_version"),
 }, t => [check("singleton_one", sql`${t.singleton} = 1`)]);
 export const sources = sqliteTable("sources", {
   id: id(), configKey: text("config_key").notNull().unique(), config: json<z.infer<typeof SourceConfig>>(),

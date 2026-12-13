@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enqueueListingMatch, mailStatus, renderCalendar, sendTestEmail, tick } from "./index";
+import { alertPreview, enqueueListingMatch, mailStatus, renderCalendar, sendTestEmail, tick } from "./index";
 import { classifyMailError, MailError, mailReadiness, mailReadinessLine, renderMail, type Notice } from "./mail";
 import { digestDate, eventWindow, nextPermitted, type Prefs } from "./time";
 import { alertImportStatus, imapHost } from "./imap";
@@ -9,14 +9,16 @@ import { alertImportStatus, imapHost } from "./imap";
 const dbs: Database.Database[] = [];
 const now = "2026-12-07T09:00:00.000Z";
 const old = "2026-11-01T10:00:00.000Z";
-const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false };
+// Stored as profiles saved before the email filters existed, so these tests also cover the defaults for old settings.
+const legacy = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false } as const;
+const defaults: Prefs = { ...legacy, alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25 };
 
-function setup(changes: Partial<Prefs> = {}) {
+function setup(changes: Partial<Prefs> = {}, skills = ["Go"]) {
   const db = new Database(":memory:");
   dbs.push(db);
   for (const file of readdirSync("drizzle").filter(name => name.endsWith(".sql")).sort()) db.exec(readFileSync("drizzle/" + file, "utf8"));
   db.prepare("INSERT INTO workspace(singleton) VALUES(1) ON CONFLICT DO NOTHING").run();
-  db.prepare("INSERT INTO profiles(id,settings,created_at) VALUES('p',?,?)").run(JSON.stringify({ preferences: { ...defaults, ...changes } }), old);
+  db.prepare("INSERT INTO profiles(id,settings,created_at) VALUES('p',?,?)").run(JSON.stringify({ skills, preferences: { ...legacy, ...changes } }), old);
   db.prepare(`INSERT INTO listings(id,canonical_key,title,company,description,first_seen_at,last_seen_at)
     VALUES('l','example','Engineer','Shortlist','',?,?)`).run(old, old);
   db.prepare("INSERT INTO matches(profile_id,listing_id,score,reasons,matched_at,sort_at) VALUES('p','l',80,'[]',?,?)").run(now, now);
@@ -305,5 +307,114 @@ describe("email alert import readiness", () => {
     expect(alertImportStatus({ ALERT_IMPORT_ENABLED: "true", SMTP_HOST: "relay.example.com" }).missing).toEqual(["IMAP_HOST", "SMTP_USER", "SMTP_PASS"]);
     expect([imapHost({ SMTP_HOST: "smtp.office365.com" }), imapHost({ SMTP_HOST: "smtp.fastmail.com" }), imapHost({ IMAP_HOST: "mail.example.com", SMTP_HOST: "smtp.gmail.com" })])
       .toEqual(["outlook.office365.com", "imap.fastmail.com", "mail.example.com"]);
+  });
+});
+
+describe("email filters", () => {
+  const seen = "2026-12-07T12:00:00.000Z", tuesday = "2026-12-08T09:00:00.000Z";
+  function add(db: Database.Database, id: string, title: string, score: number, at = seen, fit = { met: ["Go"], missing: ["Rust"], total: 2 }) {
+    db.prepare(`INSERT INTO listings(id,canonical_key,title,company,url,description,first_seen_at,last_seen_at) VALUES(?,?,?,'Acme',?,'',?,?)`)
+      .run(id, id, title, "https://example.com/" + id, at, at);
+    db.prepare("INSERT INTO matches(profile_id,listing_id,score,reasons,fit,matched_at,sort_at) VALUES('p',?,?,'[]',?,?,?)")
+      .run(id, score, JSON.stringify(fit), at, at);
+  }
+  const queued = (db: Database.Database) => (db.prepare("SELECT json_extract(payload,'$.subject') id FROM deliveries WHERE kind='listing' ORDER BY id").all() as { id: string }[]).map(r => r.id);
+  const setPrefs = (db: Database.Database, changes: Partial<Prefs>) => db.prepare("UPDATE profiles SET settings=json_set(settings,'$.preferences',json(?))")
+    .run(JSON.stringify({ ...legacy, ...changes }));
+
+  it("keeps the old 70% rule for profiles saved before the filters existed", () => {
+    const db = setup();
+    add(db, "a", "Accountant", 69); add(db, "b", "Accountant", 70);
+    for (const id of ["a", "b"]) enqueueListingMatch(db, "p", id, seen);
+    expect(queued(db)).toEqual(["b"]);
+  });
+
+  it("queues instant emails only for wanted titles at the chosen minimum, with exclusions winning", () => {
+    const db = setup({ alertTitles: ["SDE"], alertExclude: ["Senior", "Principal"], alertMinScore: 60 });
+    add(db, "a", "Software Development Engineer Intern", 65); add(db, "b", "SWE Intern, Summer 2027", 90);
+    add(db, "c", "Senior Software Engineer", 95); add(db, "d", "Sales Development Executive", 95);
+    add(db, "e", "SDET Intern", 95); add(db, "f", "SDE Intern", 59); add(db, "g", "Principal SDE", 99);
+    for (const id of "abcdefg") enqueueListingMatch(db, "p", id, seen);
+    expect(queued(db)).toEqual(["a", "b"]);
+  });
+
+  it("checks the filters again at send time, so a change affects emails already queued", async () => {
+    const db = setup(), send = sender();
+    add(db, "a", "Senior Data Engineer", 90);
+    enqueueListingMatch(db, "p", "a", seen);
+    setPrefs(db, { alertExclude: ["senior"] });
+    await tick(db, "w", () => new Date(tuesday), send);
+    expect(send.mock.calls.filter(call => call[2].subject.startsWith("New posting"))).toEqual([]);
+    expect(db.prepare("SELECT last_error AS error FROM deliveries WHERE kind='listing'").get()).toEqual({ error: "No longer eligible" });
+    add(db, "b", "Data Engineer", 75); enqueueListingMatch(db, "p", "b", seen);
+    setPrefs(db, { alertMinScore: 80 });
+    await tick(db, "w", () => new Date(tuesday), send);
+    expect(send.mock.calls.filter(call => call[2].subject.startsWith("New posting"))).toEqual([]);
+  });
+
+  it("sends an instant email and words skills honestly when the profile has none", async () => {
+    for (const [skills, expected] of [[["Go"], "you have 1 of 2 listed skills"], [[], "add skills to compare against 2 listed"]] as const) {
+      const db = setup({}, [...skills]), send = sender();
+      add(db, "a", "Software Engineer Intern", 88);
+      enqueueListingMatch(db, "p", "a", seen);
+      await tick(db, "w", () => new Date(tuesday), send);
+      const mail = send.mock.calls.find(call => call[2].subject === "New posting: Software Engineer Intern at Acme")![2];
+      expect(mail.items).toEqual([{ label: "Software Engineer Intern at Acme · 88% match · " + expected, url: "https://example.com/a" }]);
+    }
+  });
+
+  it("lists the best matches first in a digest and counts the rest", async () => {
+    const db = setup({ frequency: "daily", alertMaxItems: 5 }), send = sender();
+    db.exec("DELETE FROM matches");
+    const scores = [71, 95, 80, 99, 75, 90, 85, 70];
+    scores.forEach((score, i) => add(db, "x" + i, "Role " + i, score, i === 6 ? "2026-12-07T13:00:00.000Z" : seen));
+    add(db, "tie", "Role tie", 85);
+    for (const id of [...scores.map((_, i) => "x" + i), "tie"]) enqueueListingMatch(db, "p", id, seen);
+    await tick(db, "w", () => new Date(tuesday), send);
+    const digest = send.mock.calls.find(call => call[2].subject === "New postings that match you")![2];
+    expect(digest.items.map(item => item.label.split(" at ")[0])).toEqual(["Role 3", "Role 1", "Role 5", "Role 6", "Role tie", "And 4 more on the Jobs page in Shortlist"]);
+    expect(digest.items.at(-1)).toEqual({ label: "And 4 more on the Jobs page in Shortlist" });
+  });
+
+  it("does not truncate a digest within the limit and drops listings the filters now block", async () => {
+    const db = setup({ frequency: "daily" }), send = sender();
+    db.exec("DELETE FROM matches");
+    for (let i = 0; i < 25; i++) add(db, "x" + i, "Role " + i, 80);
+    add(db, "boss", "Engineering Manager", 90);
+    for (const id of [...Array.from({ length: 25 }, (_, i) => "x" + i), "boss"]) enqueueListingMatch(db, "p", id, seen);
+    setPrefs(db, { frequency: "daily", alertExclude: ["Manager"] });
+    await tick(db, "w", () => new Date(tuesday), send);
+    const digest = send.mock.calls.find(call => call[2].subject === "New postings that match you")![2];
+    expect(digest.items).toHaveLength(25);
+    expect(digest.items.every(item => item.label.startsWith("Role "))).toBe(true);
+  });
+
+  it("applies title filters and a raised minimum to the daily top matches", async () => {
+    const tops = (send: ReturnType<typeof sender>) => send.mock.calls.filter(call => call[2].subject === "Your top matches today").map(call => call[2].items.map(item => item.label.split(" at ")[0]));
+    const run = async (changes: Partial<Prefs>) => {
+      const db = setup({ dailyTopMatches: true, ...changes }), send = sender();
+      db.exec("DELETE FROM matches");
+      add(db, "a", "SDE Intern", 60); add(db, "b", "Senior Software Engineer", 90); add(db, "c", "Data Analyst", 90); add(db, "d", "Software Engineer", 85);
+      await tick(db, "w", () => new Date(tuesday), send);
+      return tops(send);
+    };
+    expect(await run({})).toEqual([["New · Senior Software Engineer", "New · Data Analyst", "New · Software Engineer", "New · SDE Intern"]]);
+    expect(await run({ alertTitles: ["SDE"], alertExclude: ["senior"] })).toEqual([["New · Software Engineer", "New · SDE Intern"]]);
+    // A minimum at or below the default keeps the 50% floor; above it, the minimum applies.
+    expect(await run({ alertTitles: ["SDE"], alertMinScore: 55 })).toEqual([["New · Senior Software Engineer", "New · Software Engineer", "New · SDE Intern"]]);
+    expect(await run({ alertTitles: ["SDE"], alertMinScore: 86 })).toEqual([["New · Senior Software Engineer"]]);
+    expect(await run({ alertTitles: ["Product Manager"] })).toEqual([]);
+  });
+
+  it("previews how many recent matches the filters would email", () => {
+    const db = setup();
+    db.exec("DELETE FROM matches");
+    add(db, "a", "SDE Intern", 75); add(db, "b", "Senior Software Engineer", 90); add(db, "c", "Data Analyst", 55);
+    add(db, "d", "Software Engineer", 49); add(db, "e", "SWE Intern", 95, "2026-11-20T00:00:00.000Z");
+    add(db, "f", "Software Engineer Intern", 80); db.prepare("UPDATE listings SET closed_at=? WHERE id='f'").run(seen);
+    const at = new Date(tuesday);
+    expect(alertPreview(db, "p", {}, at)).toEqual({ days: 7, matching: 3, emailed: 2, examples: ["Senior Software Engineer", "SDE Intern"] });
+    expect(alertPreview(db, "p", { alertTitles: ["SDE"], alertExclude: ["Senior"], alertMinScore: 50 }, at))
+      .toEqual({ days: 7, matching: 3, emailed: 1, examples: ["SDE Intern"] });
   });
 });

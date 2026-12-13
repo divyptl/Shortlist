@@ -5,6 +5,8 @@ import type { MailStatus, MailTestOutcome, ProfileData } from "../contracts/type
 import { MailError, mailFailureMessage, mailReadiness, type Notice, sendMail } from "./mail";
 export { mailReadinessLine } from "./mail";
 import { beforeSlot, DAY, digestDate, eventWindow, local, nextPermitted, type Prefs } from "./time";
+import { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor } from "./alerts";
+export { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor } from "./alerts";
 export { renderCalendar } from "./calendar";
 export { alertImportStatus, mailboxReader } from "./imap";
 
@@ -27,6 +29,11 @@ const closedSelect = `SELECT a.id,l.closed_at,l.title,l.company,l.url FROM appli
 const pending = "sent_at IS NULL AND (claimed_until IS NULL OR claimed_until<=?)";
 
 function prefs(row: ProfileRow): Prefs { return (JSON.parse(row.settings) as ProfileData).preferences; }
+/** Whether the profile has skills to compare, the same test scoring uses before it credits skills. */
+function skilled(row: ProfileRow) {
+  const s = JSON.parse(row.settings) as Partial<ProfileData>;
+  return !!(s.skills?.length || s.resume?.skills.length);
+}
 function profile(db: DB, id: string) {
   return db.prepare("SELECT * FROM profiles WHERE id=?").get(id) as ProfileRow | undefined;
 }
@@ -36,9 +43,13 @@ function queue(db: DB, pid: string, kind: string, payload: Payload, due: string)
     VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`).run(randomUUID(), pid, key, kind, JSON.stringify(payload), due);
 }
 
+/** Queues an email for a newly found listing when it passes the profile's email filters. They are checked again at send time. */
 export function enqueueListingMatch(db: DB, profileId: string, listingId: string, matchedAt: string) {
   const row = profile(db, profileId);
-  if (row && prefs(row).email) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
+  if (!row || !prefs(row).email) return;
+  const l = db.prepare("SELECT l.title,m.score FROM listings l JOIN matches m ON m.listing_id=l.id WHERE m.profile_id=? AND l.id=?")
+    .get(profileId, listingId) as { title: string; score: number } | undefined;
+  if (l && alertAllowed(prefs(row), l, l.score)) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
 }
 
 function ghost(db: DB, pid: string, app: App, cutoff: string, now: string) {
@@ -93,7 +104,7 @@ function plan(db: DB, row: ProfileRow, now: string) {
     }
   }
   if (summaryDue && !hasSummary(db, row.id, weeklySlot)) queue(db, row.id, "summary", { subject: "weekly", occurrence: weeklySlot, summary: true }, now);
-  // A ranked list separate from the digest, which only carries new matches of 70% or more.
+  // A ranked list separate from the digest, which only carries new matches at or above the email minimum.
   const topSlot = digestDate(now, p.timezone, false);
   if (p.dailyTopMatches && beforeSlot(row.created_at, topSlot, p.timezone)) queue(db, row.id, "top", { subject: "top", occurrence: topSlot }, now);
 }
@@ -104,41 +115,66 @@ function hasSummary(db: DB, id: string, slot: string) {
 }
 
 type Listed = { title: string; company: string; location: string | null; url: string | null; score: number; fit: string };
-function listingLabel(l: Listed) {
+/** Without profile skills nothing was compared, so the label asks for skills instead of reporting none matched. */
+function listingLabel(l: Listed, hasSkills: boolean) {
   const fit = JSON.parse(l.fit) as { met: string[]; total: number };
-  const skills = fit.total ? " · you have " + fit.met.length + " of " + fit.total + " listed skills" : "";
+  const skills = !fit.total ? "" : hasSkills ? " · you have " + fit.met.length + " of " + fit.total + " listed skills"
+    : " · add skills to compare against " + fit.total + " listed";
   return l.title + " at " + l.company + (l.location ? " · " + l.location : "") + " · " + l.score + "% match" + skills;
 }
 
-function listingItem(db: DB, pid: string, lid: string) {
-  const l = db.prepare(`SELECT l.title,l.company,l.location,l.url,m.score,m.fit FROM listings l JOIN matches m ON m.listing_id=l.id
-    WHERE m.profile_id=? AND l.id=? AND m.score>=70 AND l.closed_at IS NULL`).get(pid, lid) as Listed | undefined;
-  if (!l) return;
+type Open = Listed & { id: string; sort_at: string };
+/** Open matched listings that pass the email filters now, best score first, then newest. */
+function emailable(db: DB, pid: string, ids: string[], p: Prefs) {
+  const get = db.prepare(`SELECT l.id,l.title,l.company,l.location,l.url,m.score,m.fit,m.sort_at FROM listings l JOIN matches m ON m.listing_id=l.id
+    WHERE m.profile_id=? AND l.id=? AND l.closed_at IS NULL`);
+  return [...new Set(ids)].flatMap(id => {
+    const l = get.get(pid, id) as Open | undefined;
+    return l && alertAllowed(p, l, l.score) ? [l] : [];
+  }).sort((a, b) => b.score - a.score || b.sort_at.localeCompare(a.sort_at) || a.id.localeCompare(b.id));
+}
+
+function listingItem(db: DB, l: Open, hasSkills: boolean) {
   const origins = db.prepare(`SELECT DISTINCT json_extract(s.config,'$.provider') AS provider, o.url
     FROM origins o JOIN sources s ON s.id=o.source_id WHERE o.listing_id=? ORDER BY provider, o.url`)
-    .all(lid) as { provider: string; url: string }[];
-  const label = listingLabel(l);
+    .all(l.id) as { provider: string; url: string }[];
+  const label = listingLabel(l, hasSkills);
   return origins.length ? origins.map(origin => ({
     label: label + " via " + origin.provider[0]!.toUpperCase() + origin.provider.slice(1), url: origin.url,
   })) : [{ label, url: l.url }];
 }
 
 /**
- * Up to ten open, untracked listings of 50% or more first seen this week. Listings already sent in an
- * earlier top-matches email sort after unsent ones, so repeats only fill the list. The chosen ids are
- * written to the delivery so later emails can tell what was sent.
+ * Up to ten open, untracked listings first seen this week, scoring at least the top floor (50%, or a raised
+ * email minimum) and passing the title filters. Listings already sent in an earlier top-matches email sort
+ * after unsent ones, so repeats only fill the list. The chosen ids are written to the delivery so later
+ * emails can tell what was sent.
  */
-function topItems(db: DB, r: Row, now: string) {
+function topItems(db: DB, r: Row, now: string, p: Prefs, hasSkills: boolean) {
   const ms = Date.parse(now), week = new Date(ms - 7 * DAY).toISOString(), day = new Date(ms - DAY).toISOString();
-  const rows = db.prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
+  const rows = (db.prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
     coalesce(l.url,(SELECT o.url FROM origins o WHERE o.listing_id=l.id ORDER BY o.url LIMIT 1)) AS url
-    FROM matches m JOIN listings l ON l.id=m.listing_id WHERE m.profile_id=? AND m.score>=50 AND l.closed_at IS NULL AND l.first_seen_at>?
+    FROM matches m JOIN listings l ON l.id=m.listing_id WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>?
     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.profile_id=m.profile_id AND a.listing_id=l.id)
     ORDER BY l.id IN (SELECT j.value FROM deliveries d, json_each(d.payload,'$.listings') j WHERE d.profile_id=m.profile_id
-      AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND d.last_error IS NULL), m.score DESC, m.sort_at DESC, l.id LIMIT 10`)
-    .all(r.profile_id, week, r.id) as (Listed & { id: string; seen: string })[];
+      AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND d.last_error IS NULL), m.score DESC, m.sort_at DESC, l.id`)
+    .all(r.profile_id, topFloor(p), week, r.id) as (Listed & { id: string; seen: string })[])
+    .filter(l => alertTitleAllowed(p, l.title)).slice(0, 10);
   db.prepare("UPDATE deliveries SET payload=json_set(payload,'$.listings',json(?)) WHERE id=?").run(JSON.stringify(rows.map(l => l.id)), r.id);
-  return rows.map(l => ({ label: (l.seen > day ? "New · " : "") + listingLabel(l), url: l.url }));
+  return rows.map(l => ({ label: (l.seen > day ? "New · " : "") + listingLabel(l, hasSkills), url: l.url }));
+}
+
+/**
+ * Tries email filters on the open listings first seen in the last week that score at least the lowest allowed
+ * minimum, with the same rule the notifier uses. `examples` are the best few titles that would be emailed.
+ */
+export function alertPreview(db: DB, profileId: string, filters: Parameters<typeof alertAllowed>[0], now = new Date()) {
+  const days = 7, since = new Date(now.getTime() - days * DAY).toISOString();
+  const rows = db.prepare(`SELECT l.title,m.score FROM matches m JOIN listings l ON l.id=m.listing_id
+    WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>? ORDER BY m.score DESC, m.sort_at DESC, l.id`)
+    .all(profileId, LOWEST_ALERT_SCORE, since) as { title: string; score: number }[];
+  const passing = rows.filter(l => alertAllowed(filters, l, l.score));
+  return { days, matching: rows.length, emailed: passing.length, examples: [...new Set(passing.map(l => l.title))].slice(0, 5) };
 }
 
 function summaryItems(db: DB, pid: string, now: string, p: Prefs) {
@@ -157,7 +193,7 @@ function eventItem(e: Event, p: Prefs) {
   return { label: e.kind + " · " + e.title + " at " + e.company + " · " + when.date + " " + when.clock + " (" + p.timezone + ")", url: e.url };
 }
 
-function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
+function notice(db: DB, r: Row, p: Prefs, now: string, hasSkills: boolean): Notice | null {
   const data = JSON.parse(r.payload) as Payload, pid = r.profile_id;
   if (r.kind === "event") {
     const e = db.prepare(eventSelect + " AND e.id=?").get(pid, data.subject) as Event | undefined;
@@ -177,12 +213,13 @@ function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   }
   if (r.kind === "top") {
     // Only today's slot is sent, so days queued while mail was down do not arrive as a burst.
-    const items = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topItems(db, r, now) : [];
+    const items = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topItems(db, r, now, p, hasSkills) : [];
     return items.length ? { subject: "Your top matches today", items } : null;
   }
-  const ids = r.kind === "listing" ? [data.subject] : data.listings ?? [];
-  const items: Notice["items"] = [];
-  for (const id of ids) { const links = listingItem(db, pid, id); if (links) items.push(...links); }
+  const found = emailable(db, pid, r.kind === "listing" ? [data.subject] : data.listings ?? [], p);
+  const shown = r.kind === "digest" ? found.slice(0, alertSettings(p).maxItems) : found;
+  const items: Notice["items"] = shown.flatMap(l => listingItem(db, l, hasSkills));
+  if (found.length > shown.length) items.push({ label: "And " + (found.length - shown.length) + " more on the Jobs page in Shortlist" });
   if (data.summary) items.unshift(...summaryItems(db, pid, now, p));
   if (!items.length) return null;
   if (r.kind === "listing") {
@@ -242,8 +279,8 @@ function claim(db: DB, owner: string, now: string) {
       AND due_at<=? AND (kind<>'listing' OR json_extract(p.settings,'$.preferences.frequency')='instant')
       ORDER BY due_at,d.id LIMIT 1`).get(now, now) as Row | undefined;
     if (!row) return;
-    const p = prefs(profile(db, row.profile_id)!);
-    const content = p.email && notice(db, row, p, now);
+    const holder = profile(db, row.profile_id)!, p = prefs(holder);
+    const content = p.email && notice(db, row, p, now, skilled(holder));
     if (!content || !p.email) {
       db.prepare("UPDATE deliveries SET sent_at=?,last_error='No longer eligible',claimed_by=NULL,claimed_until=NULL WHERE id=?").run(now, row.id);
       return { skipped: true } as const;

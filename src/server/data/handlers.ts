@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { AddApplication, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl, WorkspacePatch } from "../../contracts/types";
+import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl, WorkspacePatch } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
 import { autoMaintainSources, automationStatus } from "../integration/discovery";
 import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
-import { alertImportStatus } from "../../notifications";
+import { alertImportStatus, alertPreview } from "../../notifications";
+import { getDb } from "../../db/client";
 import { failure } from "../integration/http";
 import { createListing, listingCountries, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
@@ -76,6 +77,16 @@ export const eventDelete = endpoint((_, { id }) => {
 });
 const GoalInput = z.strictObject({ weeklyGoal: z.int().min(1).max(100).nullable() });
 export const goalPut = endpoint(async (req, { id }) => data(setWeeklyGoal(Id.parse(id), (await parse(GoalInput, req)).weeklyGoal)));
+/** Repeated `titles` and `exclude` values, as the profile form would save them; blank values are ignored. */
+export const alertPreviewGet = endpoint((_, { id }, q) => {
+  const profileId = Id.parse(id);
+  getProfile(profileId);
+  const list = (key: string) => q.getAll(key).map(value => value.trim()).filter(Boolean);
+  const { titles, exclude, minScore } = AlertPreviewQuery.parse({ titles: list("titles"), exclude: list("exclude"),
+    ...q.get("minScore") ? { minScore: q.get("minScore") } : {} });
+  return Response.json({ data: alertPreview(getDb(), profileId, { alertTitles: titles, alertExclude: exclude, alertMinScore: minScore }) },
+    { headers: { "Cache-Control": "no-store" } });
+});
 export const todayGet = endpoint((_, __, q) => data(todayFor(Id.parse(q.get("profileId")))));
 export const followUpPost = endpoint((_, { id }) => data(markFollowedUp(Id.parse(id))));
 const DuplicateQuery = z.strictObject({ company: z.string().trim().min(1).max(240), title: z.string().trim().min(1).max(240),

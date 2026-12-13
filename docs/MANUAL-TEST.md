@@ -57,6 +57,8 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 5. Leave Jobs for more than 30 minutes, let a sync add listings, and return. The summary shows "N new since your last visit" counted under the current filters, even when the new listings score too low for the first page. **Show only new** lists them all.
 6. Turn on **Email my top matches every day** with mail configured. One "Your top matches today" email arrives after 9:00 local time. Stop mail for two days, then fix it: only the current day's email is sent.
 7. At 390 px wide, the Jobs filters fold behind one **Filters** button showing the active count.
+8. In **Resume & alerts → Email alerts**, enter `SDE` under **Only jobs titled**. Within a second the preview reads "In the last 7 days, N of M jobs matching 50% or more would have been emailed", with example titles such as Software Engineer or SDE Intern and none like SDET. Add `Senior` under **Never jobs titled**: N drops and no example contains Senior. Set **Minimum match** to 49: the preview asks for 50 to 100 and **Save** explains the range. Save valid values, reload, and confirm they persist; then save **All matching preferences** and confirm the filters are unchanged.
+9. With **How often** set to Daily and **Most jobs per digest** at 5, let a sync find more than five matching jobs. The next digest lists five, best match first, and ends with "And N more on the Jobs page in Shortlist". On a profile with no skills or resume, job lines read "add skills to compare against N listed" instead of "you have 0 of N".
 
 ## 17–20 min · Data safety, access and restart
 

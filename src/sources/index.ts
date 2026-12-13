@@ -4,6 +4,7 @@ import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonom
 import { alertLinks } from "./email-alerts";
 import { seasonLabel, seasonMatch } from "./season";
 import { starters } from "../features/settings/boards";
+import { titleMatches } from "../shared/titles";
 
 type Config = typeof SourceConfig._output;
 type ProfileData = typeof Profile._output;
@@ -42,24 +43,52 @@ function money(min: unknown, max: unknown, currency: unknown, period: unknown): 
   const normalizedPeriod = ["hour", "month", "year", "total"].includes(rawPeriod) ? rawPeriod : "year";
   return amount !== null && /^[A-Z]{3}$/.test(code) ? { amount, currency: code, period: normalizedPeriod as "hour" | "month" | "year" | "total" } : null;
 }
-function opportunity(value: unknown): ListingData["opportunity"] {
-  const normalized = text(value).toLowerCase();
-  if (/intern/.test(normalized)) return "internship";
-  if (/co.?op|cooperative/.test(normalized)) return "co-op";
-  if (/research|phd|postdoc/.test(normalized)) return "research";
-  if (/freelance|contractor|self.employ/.test(normalized)) return "freelance";
-  if (/part.?time/.test(normalized)) return "part-time";
-  if (/full.?time|permanent|regular/.test(normalized)) return "full-time";
-  return null;
-}
-function experience(value: unknown): ListingData["experience"] {
-  const normalized = text(value).toLowerCase();
+/** Lower case words separated by single spaces, so the patterns below match whole words only ("intern" never matches "International"). */
+const levelWords = (value: unknown) => text(value).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const words = (source: string, flags = "") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${source})(?![\\p{L}\\p{N}])`, "u" + flags);
+const INTERN = words("interns?|internships?");
+const CO_OP = words("co ?ops?|co ?operative education");
+const RESEARCH = words("research|researchers?|ph ?d|postdocs?|postdoctoral|post doctoral");
+const FREELANCE = words("freelance|freelancers?|contractors?|self employed");
+const PART_TIME = words("part ?time");
+const FULL_TIME = words("full ?time|permanent");
+/** Bare employment-type values. Inside a title "regular" and "contract" are ordinary words ("Contracts Manager"). */
+const TYPE_ONLY: Record<string, NonNullable<ListingData["opportunity"]>> = { regular: "full-time", "regular employee": "full-time", contract: "freelance", "contract to hire": "freelance" };
+/** Singular "lead" only: "Leads" is a noun in titles ("Sales Leads Specialist", "Engineer, Leads Platform"). */
+const LEAD = words("lead|principal|directors?|head of");
+const LEAD_GENERATION = words("lead generation", "g");
+/** "Staff" is a level only before a technical role: "Staff Engineer" is senior; "Staff Accountant" and "Medical Staff" are not. */
+const SENIOR = words("senior|sr|expert|staff(?: [\\p{L}\\p{N}]+){0,3} (?:engineers?|developers?|scientists?|architects?|designers?|researchers?|product managers?|sre)");
+const STUDENT = words("students?|interns?|internships?|(?:post ?|under)?graduates?|new grads?|entry level|junior|jr|early careers?");
+const MID = words("mid ?level|intermediate");
+/** Level fields that name experience without a level. Inside a title "experience" is a subject ("Customer Experience Manager"). */
+const ENTRY = /^(?:experienced?(?: (?:hire|level|professional))?|professional)$/;
+const level = (value: string): "lead" | "senior" | null => LEAD.test(value.replace(LEAD_GENERATION, " ")) ? "lead" : SENIOR.test(value) ? "senior" : null;
+/**
+ * The opportunity type named by an employment-type field or a title. A title that names a level ("Senior Manager,
+ * Intern Programs") is a job about interns, not an internship, so the level wins over "intern" and "co-op".
+ */
+export function opportunity(value: unknown): ListingData["opportunity"] {
+  const normalized = levelWords(value);
   if (!normalized) return null;
-  if (/student|intern|graduate|entry|junior|early career/.test(normalized)) return "student";
-  if (/lead|principal|director|head of/.test(normalized)) return "lead";
-  if (/senior|staff|expert/.test(normalized)) return "senior";
-  if (/mid.?level|intermediate/.test(normalized)) return "mid";
-  if (/experience|professional/.test(normalized)) return "entry";
+  const leveled = level(normalized) !== null;
+  if (!leveled && INTERN.test(normalized)) return "internship";
+  if (!leveled && CO_OP.test(normalized)) return "co-op";
+  if (RESEARCH.test(normalized)) return "research";
+  if (FREELANCE.test(normalized)) return "freelance";
+  if (PART_TIME.test(normalized)) return "part-time";
+  if (FULL_TIME.test(normalized)) return "full-time";
+  return TYPE_ONLY[normalized] ?? null;
+}
+/** The experience level named by a level field or a title. An explicit level ("Lead Recruiter, Early Careers") wins over student words. */
+export function experience(value: unknown): ListingData["experience"] {
+  const normalized = levelWords(value);
+  if (!normalized) return null;
+  const named = level(normalized);
+  if (named) return named;
+  if (STUDENT.test(normalized)) return "student";
+  if (MID.test(normalized)) return "mid";
+  if (ENTRY.test(normalized)) return "entry";
   return null;
 }
 function normalize(input: Obj, provider: string, fallbackCompany: string, baseUrl?: unknown, posted?: unknown, period?: unknown, seconds = false): CandidateData | null {
@@ -364,6 +393,26 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
   try { const url = new URL(listing.url); url.hash = ""; for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key) || ["source", "ref", "referrer", "campaign", "gh_src", "lever-source"].includes(key.toLowerCase())) url.searchParams.delete(key); url.searchParams.sort(); return url.toString().replace(/\/$/, ""); }
   catch { return `manual:${crypto.randomUUID()}`; }
 }
+/** Bump whenever scoreListing or the type and level readers change, so stored matches are rescored at startup (see rescoreMatches). */
+export const SCORING_VERSION = 3;
+/**
+ * A profile with skills that match none of three or more skills a posting names stays below 80: the posting can still
+ * reach the 70 alert line on role, type and place, but never reads as a strong fit for someone missing every skill.
+ */
+const NO_SKILLS_CAP = 79;
+/**
+ * A profile with no roles, keywords or skills says nothing about the work itself, so type, place and level alone stop
+ * at 89: still above the 70 alert line, never a "90%+" match that suggests the job itself fits.
+ */
+const NO_ROLE_CAP = 89;
+const LEVELS = ["student", "entry", "mid", "senior", "lead"] as const;
+/**
+ * A posting two or more levels above every level the profile asks for ("Staff Software Engineer" for a student) contradicts
+ * the profile like a wrong job type, so it is capped at 49. One level up ("Mid-Level" for entry) is a plain mismatch.
+ */
+function aboveLevel(wanted: ProfileData["experience"], actual: ListingData["experience"]) {
+  return !!wanted.length && actual !== null && LEVELS.indexOf(actual) > Math.max(...wanted.map(level => LEVELS.indexOf(level))) + 1;
+}
 export function scoreListing(profile: ProfileData, listing: ListingData): {score:number; reasons:string[]; fit:{met:string[];missing:string[];total:number}} {
   const hasCountries = profile.countries.length > 0;
   const countryMatch = listing.country ? profile.countries.includes(listing.country) : null;
@@ -383,8 +432,13 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
   } else {
     locationResult = listing.location === null ? null : localMatch;
   }
+  const profileSkills = new Set([...profile.skills, ...(profile.resume?.skills ?? [])].map(canonicalSkill));
+  const requirements = [...new Set(listing.requirements.map(canonicalSkill))].filter(skill => !softSkills.has(skill));
+  const met = requirements.filter(skill => profileSkills.has(skill));
+  const missing = requirements.filter(skill => !profileSkills.has(skill));
+  const season = profile.season ? seasonMatch(profile.season, listing.title, listing.description) : null;
   const checks: Array<[string, number, boolean | null]> = [
-    ["role", profile.roles.length ? 30 : 0, profile.roles.length ? phraseMatch(profile.roles, listing.title) : null],
+    ["role", profile.roles.length ? 30 : 0, profile.roles.length ? titleMatches(profile.roles, listing.title) : null],
     ["opportunity type", 20, listing.opportunity === null ? null : profile.opportunities.includes(listing.opportunity)],
     ["keywords", profile.keywords.length ? 15 : 0, profile.keywords.length ? phraseMatch(profile.keywords, `${listing.title} ${listing.description}`) : null],
     ["location or remote", profile.remoteOnly || profile.locations.length || hasCountries ? 15 : 0, locationResult],
@@ -392,36 +446,44 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
     ["company", profile.companies.length ? 5 : 0, profile.companies.length ? phraseMatch(profile.companies, listing.company) : null],
     ["pay", profile.minimumPay ? 5 : 0, payMatch(profile.minimumPay, listing.pay)],
   ];
-  const profileSkills = new Set([...profile.skills, ...(profile.resume?.skills ?? [])].map(canonicalSkill));
-  const requirements = [...new Set(listing.requirements.map(canonicalSkill))].filter(skill => !softSkills.has(skill));
-  const met = requirements.filter(skill => profileSkills.has(skill));
-  const missing = requirements.filter(skill => !profileSkills.has(skill));
-  const season = profile.season ? seasonMatch(profile.season, listing.title, listing.description) : null;
   if (profile.season) checks.push(["season", 20, season]);
-  // Skills from the profile and resume count once the posting names at least one recognized skill.
-  if (profileSkills.size) checks.push(["resume skills", 15, requirements.length ? met.length * 2 >= requirements.length : null]);
+  // A posting that names a recognized skill is always checked, so a profile without skills never reads as a full match.
+  if (profileSkills.size || requirements.length) checks.push(["resume skills", 15, null]);
   const active = checks.filter(([, weight]) => weight > 0); const total = active.reduce((sum, [, weight]) => sum + weight, 0);
-  let earned = 0; let capped = outsideCountry || (profile.remoteOnly && listing.remote === false); const reasons: string[] = [];
+  const noSkills = profileSkills.size > 0 && requirements.length >= 3 && met.length === 0;
+  const overLevel = aboveLevel(profile.experience, listing.experience);
+  const noRole = !profile.roles.length && !profile.keywords.length && !profileSkills.size;
+  let earned = 0; let complete = true; let capped = outsideCountry || (profile.remoteOnly && listing.remote === false); const reasons: string[] = [];
   if (hasCountries) {
     if (!listing.country) reasons.push(locationResult === null ? "country: unknown; half credit" : "country: unknown");
     else if (outsideCountry) reasons.push(`country: ${listing.country} outside preference; score capped at 49`);
     else reasons.push(`country: ${listing.country} ${countryMatch ? "matched" : "outside preference; remote allowed"}`);
   }
   for (const [name, weight, match] of active) {
-    if (match === null) { earned += weight / 2; reasons.push(`${name}: unknown; half credit`); }
+    if (name === "resume skills" && requirements.length) {
+      // Credit in proportion to the skills matched; without profile skills nothing can be compared, so half credit.
+      const share = profileSkills.size ? met.length / requirements.length : 0.5;
+      earned += weight * share; if (share < 1) complete = false;
+      reasons.push(profileSkills.size ? `resume skills: ${met.length} of ${requirements.length} matched${noSkills ? `; score capped at ${NO_SKILLS_CAP}` : ""}`
+        : `resume skills: add skills or upload a resume to compare (${requirements.length} listed)`);
+    }
+    else if (match === null) { earned += weight / 2; complete = false; reasons.push(`${name}: unknown; half credit`); }
     else if (match) { earned += weight; reasons.push(`${name}: matched`); }
-    else { reasons.push(`${name}: no match`); if (name === "opportunity type" || (name === "location or remote" && profile.remoteOnly && listing.remote === false) || name === "pay" || name === "season") capped = true; }
+    else if (name === "experience" && overLevel) { complete = false; capped = true; reasons.push(`experience: ${listing.experience} level is above yours; score capped at 49`); }
+    else { complete = false; reasons.push(`${name}: no match`); if (name === "opportunity type" || (name === "location or remote" && profile.remoteOnly && listing.remote === false) || name === "pay" || name === "season") capped = true; }
   }
   if (profile.season) {
     const index = reasons.findIndex(reason => reason.startsWith("season: "));
     const label = seasonLabel(profile.season);
     reasons[index] = season === true ? `season: matched ${label}` : season === false ? `season: not ${label}; score capped at 49` : `season: ${label} not stated; half credit`;
   }
-  if (profileSkills.size && requirements.length) {
-    const index = reasons.findIndex(reason => reason.startsWith("resume skills: "));
-    reasons[index] = `resume skills: ${met.length} of ${requirements.length} matched`;
-  }
-  let score = total ? Math.round(earned / total * 100) : 0; if (capped) score = Math.min(score, 49);
+  if (noRole) reasons.push(`role: not set; add roles or skills for sharper matches; score capped at ${NO_ROLE_CAP}`);
+  let score = total ? Math.round(earned / total * 100) : 0;
+  // Rounding can lift 99.6 to 100; 100 means every active check fully matched.
+  if (!complete) score = Math.min(score, 99);
+  if (noSkills) score = Math.min(score, NO_SKILLS_CAP);
+  if (noRole) score = Math.min(score, NO_ROLE_CAP);
+  if (capped) score = Math.min(score, 49);
   const fit = { met, missing, total: requirements.length };
   return { score, reasons, fit };
 }

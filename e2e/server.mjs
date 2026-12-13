@@ -23,7 +23,9 @@ const inbox = new SMTPServer({key:cert.private,cert:cert.cert,secure:true,authOp
 });
 await new Promise((resolve,reject)=>{inbox.once("error",reject);inbox.listen(38464,"127.0.0.1",resolve);});
 Object.assign(process.env,{DATA_DIR:dir,TRACKER_PASSWORD:"",NEXT_TELEMETRY_DISABLED:"1",MAIL_TRANSPORT:"smtp",
-  MAIL_FROM:"tracker@example.test", SMTP_HOST:"127.0.0.1",SMTP_PORT:"38464",SMTP_SECURE:"true",SMTP_USER:"",SMTP_PASS:""});
+  MAIL_FROM:"tracker@example.test", SMTP_HOST:"127.0.0.1",SMTP_PORT:"38464",SMTP_SECURE:"true",SMTP_USER:"",SMTP_PASS:"",
+  // A local .env with Adzuna keys would add an Adzuna source that cannot reach its API here; set values win over .env.
+  ADZUNA_APP_ID:"",ADZUNA_APP_KEY:""});
 // Keep discovery offline and repeatable: public feeds answer with empty fixtures and other outbound hosts are refused.
 const feeds = { "remotive.com": { jobs: [] }, "www.arbeitnow.com": { data: [], links: { next: null } },
   "boards-api.greenhouse.io": { jobs: [] }, "api.ashbyhq.com": { jobs: [] }, "api.lever.co": [],

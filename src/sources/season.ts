@@ -20,14 +20,15 @@ export function seasonMatch(season: SeasonData, title: string, description: stri
   const want = termWords[season.term];
   const others = terms.filter(term => term !== season.term).map(term => termWords[term]);
   const titleYears = [...head.matchAll(/\b(20\d\d)\b/g)].map(match => match[1]);
-  if (head.includes(year)) {
+  const yearWord = new RegExp(`\\b${year}\\b`);
+  if (yearWord.test(head)) {
     if (want.test(head)) return true;
     if (others.some(other => other.test(head))) return false;
     return true;
   }
   if (titleYears.length) return false;
   if (want.test(head)) {
-    if (body.includes(year)) return true;
+    if (yearWord.test(body)) return true;
     const bodyYears = new Set([...body.matchAll(/\b(20\d\d)\b/g)].map(match => match[1]));
     return bodyYears.size && [...bodyYears].every(value => Number(value) < season.year) ? false : null;
   }

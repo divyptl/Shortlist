@@ -7,7 +7,7 @@ import type { ApplicationData } from "../../contracts/types";
 import { Button, EmptyState, ErrorState, LoadingState } from "../../ui/primitives";
 import { errorMessage, readLocal, writeLocal, type MatchRow, type Row } from "./model";
 import { DiscoverySources } from "./sync";
-import { activeFilterCount, emptyJobFilters, filterQuery, isNewListing, JobFilters, matchLabel, newSinceLabel, plainReason, postedLabel, startVisit,
+import { activeFilterCount, emptyJobFilters, filterQuery, isNewListing, JobFilters, matchLabel, newSinceLabel, plainReason, postedLabel, skillsLabel, skillsUnset, startVisit,
   type JobFilterValues } from "./job-filters";
 
 export type DiscoveryOptions = { setup: boolean; adzunaConfigured: boolean; season: string | null };
@@ -197,13 +197,13 @@ function JobRow({ row, application, isNew, saving, save }: { row: MatchRow; appl
         {" · "}{postedLabel(listing.postedAt ?? listing.firstSeenAt)}</p>
       <details className="jb-why"><summary>Why this match</summary>
         <ul>{why.map(reason => <li key={reason}>{reason}</li>)}</ul>
-        {match.fit.missing.length > 0 && <p>Skills you may be missing: {match.fit.missing.slice(0, 8).join(", ")}{match.fit.missing.length > 8 ? "…" : ""}</p>}
+        {match.fit.missing.length > 0 && <p>{skillsUnset(match.reasons) ? "Skills this job lists" : "Skills you may be missing"}: {match.fit.missing.slice(0, 8).join(", ")}{match.fit.missing.length > 8 ? "…" : ""}</p>}
         {sources.length > 0 && <p>Found on {sources.join(", ")}</p>}
       </details>
     </div>
     <div className="jb-side">
       <span className="jb-score" data-level={level}>{matchLabel(match.score)}</span>
-      {match.fit.total > 0 && <span className="jb-skills">{match.fit.met.length} of {match.fit.total} skills</span>}
+      {match.fit.total > 0 && <span className="jb-skills">{skillsLabel(match)}</span>}
       {application ? <Link className="jb-saved" href={`/applications/${application}`}><Check aria-hidden="true"/>Saved</Link> :
         <Button size="sm" variant="secondary" disabled={!!saving} onClick={save}><Bookmark aria-hidden="true"/>{saving === listing.id ? "Saving…" : "Save"}</Button>}
     </div>

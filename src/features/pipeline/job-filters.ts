@@ -50,6 +50,15 @@ export function postedLabel(value: string, now = Date.now()) {
 }
 
 /** Turns a scoring reason into a short sentence, or null when it adds nothing for the reader. */
+/**
+ * Whether the match was scored without any profile or resume skills (scoreListing's "resume skills: add skills…" reason),
+ * so "0 of N skills" would read as a mismatch rather than as nothing to compare.
+ */
+export const skillsUnset = (reasons: readonly string[]) => reasons.some(reason => reason.startsWith("resume skills: add skills"));
+/** "Add skills to compare (N listed)" when no skills are set, otherwise "M of N skills". */
+export const skillsLabel = (match: { reasons: readonly string[]; fit: { met: readonly string[]; total: number } }) =>
+  skillsUnset(match.reasons) ? `Add skills to compare (${match.fit.total} listed)` : `${match.fit.met.length} of ${match.fit.total} skills`;
+
 export function plainReason(reason: string): string | null {
   const [name = "", rest = ""] = reason.split(/:\s(.*)/s);
   const label: Record<string, string> = {
