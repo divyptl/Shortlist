@@ -23,19 +23,21 @@ const settings = {
 
 describe("workspace settings", () => {
   it("reads both switches, on by default", async () => {
-    expect(await get()).toEqual({ activeProfileId: null, autoSources: true, combineEmails: true });
+    expect(await get()).toEqual({ activeProfileId: null, autoSources: true, combineEmails: true, pruneFailing: true });
     expect(Object.keys(getWorkspace())).toEqual(["activeProfileId"]);
   });
 
   it("changes only the settings sent", async () => {
     const off = await patch({ combineEmails: false });
     expect(off.status).toBe(200);
-    expect((await off.json()).data).toEqual({ activeProfileId: null, autoSources: true, combineEmails: false });
+    expect((await off.json()).data).toEqual({ activeProfileId: null, autoSources: true, combineEmails: false, pruneFailing: true });
     expect(maintain).not.toHaveBeenCalled();
-    expect((await (await patch({ autoSources: false })).json()).data).toMatchObject({ autoSources: false, combineEmails: false });
+    expect((await (await patch({ autoSources: false })).json()).data).toMatchObject({ autoSources: false, combineEmails: false, pruneFailing: true });
     expect(maintain).not.toHaveBeenCalled();
-    expect((await (await patch({ combineEmails: true, autoSources: false })).json()).data).toMatchObject({ autoSources: false, combineEmails: true });
-    expect(await get()).toMatchObject({ autoSources: false, combineEmails: true });
+    expect((await (await patch({ combineEmails: true, autoSources: false })).json()).data).toMatchObject({ autoSources: false, combineEmails: true, pruneFailing: true });
+    expect(await get()).toMatchObject({ autoSources: false, combineEmails: true, pruneFailing: true });
+    expect((await (await patch({ pruneFailing: false })).json()).data).toMatchObject({ autoSources: false, combineEmails: true, pruneFailing: false });
+    expect(await get()).toMatchObject({ pruneFailing: false });
   });
 
   it("maintains sources only when automation is turned on", async () => {
@@ -47,9 +49,9 @@ describe("workspace settings", () => {
 
   it("keeps the active profile and ignores an empty change", () => {
     const profile = saveProfile(settings);
-    expect(setWorkspaceSettings({})).toEqual({ activeProfileId: profile.id, autoSources: true, combineEmails: true });
-    expect(setAutoSources(false)).toEqual({ activeProfileId: profile.id, autoSources: false, combineEmails: true });
-    expect(setWorkspaceSettings({ combineEmails: false })).toEqual({ activeProfileId: profile.id, autoSources: false, combineEmails: false });
+    expect(setWorkspaceSettings({})).toEqual({ activeProfileId: profile.id, autoSources: true, combineEmails: true, pruneFailing: true });
+    expect(setAutoSources(false)).toEqual({ activeProfileId: profile.id, autoSources: false, combineEmails: true, pruneFailing: true });
+    expect(setWorkspaceSettings({ combineEmails: false })).toEqual({ activeProfileId: profile.id, autoSources: false, combineEmails: false, pruneFailing: true });
     expect(getWorkspaceSettings().activeProfileId).toBe(profile.id);
   });
 
@@ -57,7 +59,7 @@ describe("workspace settings", () => {
     for (const body of [{}, { combineEmails: undefined }, { combineEmails: "yes" }, { autoSources: null }, { activeProfileId: null }, { other: true }, "not json"]) {
       expect((await patch(body)).status, JSON.stringify(body)).toBe(400);
     }
-    expect(await get()).toMatchObject({ autoSources: true, combineEmails: true });
+    expect(await get()).toMatchObject({ autoSources: true, combineEmails: true, pruneFailing: true });
   });
 
   it("requires sign-in", async () => {

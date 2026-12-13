@@ -2,6 +2,7 @@ import { getDb } from "../../db/client";
 import { mailReadinessLine, startScheduler } from "../../notifications";
 import { rescoreMatches } from "../data/matching";
 import { autoMaintainSources } from "./discovery";
+import { pruneFailingSources } from "./prune";
 import { syncDueSources } from "./sync";
 
 const state = globalThis as typeof globalThis & { shortlistWorkerStop?: () => void };
@@ -13,6 +14,11 @@ async function tick() {
   catch { console.error("Shortlist could not rescore saved matches."); }
   try { autoMaintainSources(); }
   catch { console.error("Shortlist could not update recommended sources."); }
+  // Before syncing, so a board due for removal is not tried once more.
+  try {
+    const removed = pruneFailingSources();
+    if (removed.length) console.info(`Shortlist removed ${removed.length} job ${removed.length === 1 ? "board" : "boards"} that kept failing to sync.`);
+  } catch { console.error("Shortlist could not remove failing job boards."); }
   await syncDueSources();
 }
 

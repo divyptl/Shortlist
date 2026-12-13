@@ -187,3 +187,23 @@ describe("contact routes", () => {
     expect(huge.status).toBe(413);
   });
 });
+
+describe("address book paging", () => {
+  it("pages through every contact in one stable order with offset, and rejects a bad offset", async () => {
+    for (let i = 0; i < 25; i++) manual(`Person ${String(i).padStart(2, "0")}`, i % 2 ? "Acme" : "Globex");
+    const seen: string[] = [];
+    for (let offset = 0; offset < 25; offset += 10) {
+      const page = searchContacts("", 10, offset);
+      expect(page.total).toBe(25);
+      seen.push(...page.contacts.map(contact => contact.name));
+    }
+    expect(seen).toEqual(Array.from({ length: 25 }, (_, i) => `Person ${String(i).padStart(2, "0")}`));
+    expect(searchContacts("acme", 5, 10).contacts.map(contact => contact.company)).toEqual(["Acme", "Acme"]);
+    expect(searchContacts("", 10, 30).contacts).toEqual([]);
+    const context = () => ({ params: Promise.resolve({}) });
+    const request = (url: string) => new Request("http://127.0.0.1:3000" + url);
+    const body = await (await contactsGet(request("/api/contacts?limit=10&offset=20"), context())).json();
+    expect(body.data.map((contact: { name: string }) => contact.name)).toEqual(["Person 20", "Person 21", "Person 22", "Person 23", "Person 24"]);
+    expect((await contactsGet(request("/api/contacts?offset=-1"), context())).status).toBe(400);
+  });
+});

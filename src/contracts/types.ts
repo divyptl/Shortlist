@@ -62,8 +62,9 @@ export const ProfileInput = z.strictObject({
 export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
 /** autoSources: keep recommended sources in step with the active profile without pressing Add recommended. */
 /** combineEmails: profiles sending to the same address on the same schedule (time zone, frequency, quiet hours) share one email per slot. */
-export const Workspace = z.strictObject({ activeProfileId: Id.nullable(), autoSources: z.boolean().default(true), combineEmails: z.boolean().default(true) });
-export const WorkspacePatch = z.strictObject({ autoSources: z.boolean().optional(), combineEmails: z.boolean().optional() })
+export const Workspace = z.strictObject({ activeProfileId: Id.nullable(), autoSources: z.boolean().default(true), combineEmails: z.boolean().default(true),
+  pruneFailing: z.boolean().default(true) });
+export const WorkspacePatch = z.strictObject({ autoSources: z.boolean().optional(), combineEmails: z.boolean().optional(), pruneFailing: z.boolean().optional() })
   .refine(patch => Object.values(patch).some(value => value !== undefined), "Change at least one setting.");
 const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/);
 export const SourceConfig = z.discriminatedUnion("provider", [
@@ -99,7 +100,11 @@ const SourceRecord = SourcePatch.extend({ id: Id, config: SourceConfig });
 export const SourceStatus = SourceRecord.extend({
   nextPollAt: Instant, lastAttemptAt: Instant.nullable(), lastSuccessAt: Instant.nullable(),
   consecutiveFailures: count, backoffUntil: Instant.nullable(), lastError: z.string().nullable(),
+  /** When the current run of failed syncs began; null while healthy. */
+  failingSince: Instant.nullable().default(null),
 });
+/** A source Shortlist removed on its own because it kept failing. */
+export const RemovedSource = z.strictObject({ config: SourceConfig, removedAt: Instant, reason: z.string() });
 /** Discovery filters. Every field is optional; an absent field does not filter. */
 export const ListingFilters = z.strictObject({
   q: z.string().trim().max(240).optional(),

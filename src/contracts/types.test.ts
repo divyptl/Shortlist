@@ -74,7 +74,7 @@ describe("tracker contracts", () => {
     const p = { email: null, frequency: "weekly", timezone: "Asia/Kolkata", quietHours: null, ghostAfterDays: null, followUpDays: 14 };
     expect(Preferences.parse(p)).toMatchObject({ dailyTopMatches: false, notifyClosed: true,
       alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25, watchCompanies: [], reportFrequency: "monthly" });
-    expect(Workspace.parse({ activeProfileId: null })).toEqual({ activeProfileId: null, autoSources: true, combineEmails: true });
+    expect(Workspace.parse({ activeProfileId: null })).toEqual({ activeProfileId: null, autoSources: true, combineEmails: true, pruneFailing: true });
     const backup = { formatVersion: 1, profiles: [], activeProfileId: null, listings: [], applications: [], transitions: [], events: [], origins: [],
       sources: [{ id, enabled: true, config: { provider: "greenhouse", slug: "acme" } }] };
     expect(Backup.safeParse(backup).success).toBe(true);

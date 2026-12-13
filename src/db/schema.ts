@@ -20,6 +20,8 @@ export const workspace = sqliteTable("workspace", {
   scoringVersion: integer("scoring_version"),
   /** Profiles sending to the same address on the same schedule (time zone, frequency, quiet hours) share one email per slot. */
   combineEmails: integer("combine_emails", { mode: "boolean" }).notNull().default(true),
+  /** Removes company boards that keep failing to sync (see src/shared/source-health.ts). */
+  pruneFailing: integer("prune_failing", { mode: "boolean" }).notNull().default(true),
 }, t => [check("singleton_one", sql`${t.singleton} = 1`)]);
 export const sources = sqliteTable("sources", {
   id: id(), configKey: text("config_key").notNull().unique(), config: json<z.infer<typeof SourceConfig>>(),
@@ -27,10 +29,14 @@ export const sources = sqliteTable("sources", {
   nextPollAt: text("next_poll_at").notNull(), lastSuccessAt: text("last_success_at"), lastError: text("last_error"),
   lastAttemptAt: text("last_attempt_at"), consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   backoffUntil: text("backoff_until"),
+  /** When the current run of failed syncs began; null while the source is healthy. */
+  failingSince: text("failing_since"),
 }, t => [check("failures_nonnegative", sql`${t.consecutiveFailures} >= 0`)]);
-/** Recommended sources the user deleted, so automation never adds them back. */
+/** Sources the user deleted or Shortlist removed for failing, so automation never adds them back. */
 export const removedSources = sqliteTable("removed_sources", {
   configKey: text("config_key").primaryKey(), removedAt: text("removed_at").notNull(),
+  /** Why Shortlist removed it on its own; null when the user removed it. */
+  reason: text(),
 });
 export const listings = sqliteTable("listings", {
   id: id(), canonicalKey: text("canonical_key").notNull().unique(), title: text().notNull(), company: text().notNull(),

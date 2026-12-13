@@ -17,7 +17,8 @@ export const contactsGet = endpoint((_, __, query) => {
   const company = query.get("company");
   if (company !== null) return data(contactsAt(z.string().trim().min(1).max(240).parse(company)));
   const limit = z.coerce.number().int().min(1).max(500).parse(query.get("limit") ?? 100);
-  const { contacts, total, linkedin } = searchContacts(z.string().max(240).parse(query.get("q") ?? ""), limit);
+  const offset = z.coerce.number().int().min(0).max(1_000_000).parse(query.get("offset") ?? 0);
+  const { contacts, total, linkedin } = searchContacts(z.string().max(240).parse(query.get("q") ?? ""), limit, offset);
   return Response.json({ data: contacts, nextCursor: null, total, linkedin });
 });
 export const contactsPost = endpoint(async req => data(addContact(await parse(ContactInput, req)), 201));

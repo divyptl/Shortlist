@@ -41,16 +41,52 @@ export function ContactsPanel() {
   const [form, setForm] = React.useState(blank);
   const [fields, setFields] = React.useState<Record<string, string>>({});
   const file = React.useRef<HTMLInputElement>(null);
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const sentinel = React.useRef<HTMLLIElement>(null);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  /** The search and list version the shown page belongs to, so a late "load more" for an old search is dropped. */
+  const pageKey = React.useRef("");
 
   React.useEffect(() => {
     const controller = new AbortController();
+    const key = query.trim() + "|" + version;
     const timer = setTimeout(() => {
       apiPage<ContactData[]>("/api/contacts?" + new URLSearchParams({ q: query.trim(), limit: String(SHOWN) }), { signal: controller.signal })
-        .then(body => { if (!controller.signal.aborted) setPage({ contacts: body.data, total: body.total ?? body.data.length, linkedin: (body as { linkedin?: number }).linkedin ?? 0 }); },
-          error => { if (!controller.signal.aborted) setNotice(message(error)); });
+        .then(body => {
+          if (controller.signal.aborted) return;
+          pageKey.current = key; setLoadingMore(false);
+          setPage({ contacts: body.data, total: body.total ?? body.data.length, linkedin: (body as { linkedin?: number }).linkedin ?? 0 });
+          scroller.current?.scrollTo({ top: 0 });
+        }, error => { if (!controller.signal.aborted) setNotice(message(error)); });
     }, query ? 200 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, version]);
+
+  const more = !!page && page.contacts.length < page.total;
+  const loadMore = React.useCallback(async () => {
+    if (!page || loadingMore || page.contacts.length >= page.total) return;
+    const key = pageKey.current;
+    setLoadingMore(true);
+    try {
+      const body = await apiPage<ContactData[]>("/api/contacts?" + new URLSearchParams({ q: query.trim(), limit: String(SHOWN), offset: String(page.contacts.length) }));
+      if (pageKey.current !== key) return;
+      setPage(current => {
+        if (!current) return current;
+        const seen = new Set(current.contacts.map(contact => contact.id));
+        return { ...current, contacts: [...current.contacts, ...body.data.filter(contact => !seen.has(contact.id))], total: body.total ?? current.total };
+      });
+    } catch (error) { if (pageKey.current === key) setNotice(message(error)); }
+    finally { if (pageKey.current === key) setLoadingMore(false); }
+  }, [page, loadingMore, query]);
+
+  // Loads the next page when the end of the list scrolls into view inside its window.
+  React.useEffect(() => {
+    const target = sentinel.current, root = scroller.current;
+    if (!target || !root || !more || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) void loadMore(); }, { root, rootMargin: "240px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [more, loadMore]);
 
   async function upload(mode: "preview" | "apply", source = csv) {
     if (!source) return;
@@ -153,15 +189,19 @@ export function ContactsPanel() {
             {page && page.linkedin > 0 && <Button size="sm" variant="danger" onClick={() => void removeImported()} disabled={!!pending}>Remove imported LinkedIn contacts</Button>}
           </div>
           <input type="search" aria-label="Search contacts" placeholder="Search by name, company or position" value={query} onChange={e => setQuery(e.target.value)} maxLength={240} />
-          {page && page.contacts.length > 0 && <ul className={styles.list} aria-label="Contacts">{page.contacts.map(contact => <li key={contact.id}>
+          {page && page.contacts.length > 0 && <div ref={scroller} className={styles.contactScroll} role="region" aria-label="Contacts list" tabIndex={0}>
+          <ul className={`${styles.list} ${styles.unbounded}`} aria-label="Contacts">{page.contacts.map(contact => <li key={contact.id}>
             <div className={styles.who}><strong>{contact.name}</strong>
               <span>{[contact.position, contact.company, contact.source === "linkedin" ? "LinkedIn" : "Added by hand"].filter(Boolean).join(" · ")}</span>
               {(contact.url || contact.email) && <span>
                 {contact.url && <a href={contact.url} target="_blank" rel="noopener noreferrer">LinkedIn profile</a>}
                 {contact.url && contact.email && " · "}{contact.email}</span>}</div>
             <Button size="sm" variant="quiet" aria-label={`Remove ${contact.name}`} onClick={() => void remove(contact)} disabled={!!pending}><Trash2 aria-hidden="true" /></Button>
-          </li>)}</ul>}
-          {page && page.total > page.contacts.length && <p className={styles.note}>Showing the first {page.contacts.length}. Search to find someone else.</p>}
+          </li>)}
+            {more && <li ref={sentinel} className={styles.loadMore}><Button size="sm" variant="quiet" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Loading…" : `Load more (${(page.total - page.contacts.length).toLocaleString("en")} left)`}</Button></li>}
+          </ul></div>}
+          {page && page.contacts.length > 0 && <p className={styles.note} aria-live="polite">Showing {page.contacts.length.toLocaleString("en")} of {page.total.toLocaleString("en")}.</p>}
           {page && !page.total && <p className={styles.note}>{query.trim() ? "No one matches that search." : "No contacts yet."}</p>}
         </div>
         {notice && <p className="settings-feedback" role="status">{notice}</p>}

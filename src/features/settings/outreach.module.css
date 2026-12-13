@@ -29,3 +29,6 @@
 .over { color: var(--warning); }
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 @media (max-width: 720px) { .grid, .split { grid-template-columns: 1fr; } }
+/* About eleven people tall; the list scrolls inside it, and reaching either end does not scroll the page. */
+.contactScroll { max-height: min(80vh, 700px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 var(--space-2); margin: 0 calc(-1 * var(--space-2)); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); }
+.list li.loadMore { justify-content: center; border-bottom: 0; }

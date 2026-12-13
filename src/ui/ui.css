@@ -40,7 +40,13 @@ svg { stroke-width: var(--icon-stroke); }
 .ui-rail {
   width: 232px;
   flex: 0 0 232px;
-  min-height: 100dvh;
+  /* Stays in view while the page scrolls; scrolls on its own if the window is too short for it. */
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-6) 14px var(--space-4);
   background: var(--surface);
   border-right: var(--hairline) solid var(--line);

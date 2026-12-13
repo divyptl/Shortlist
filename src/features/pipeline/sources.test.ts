@@ -5,7 +5,7 @@ const now = Date.parse("2026-12-12T12:00:00.000Z");
 const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
 const source = (changes: Partial<Source> = {}): Source => ({ id: "00000000-0000-4000-8000-000000000001", enabled: true,
   config: { provider: "remotive" }, nextPollAt: at(0), lastAttemptAt: null, lastSuccessAt: null,
-  consecutiveFailures: 0, backoffUntil: null, lastError: null, ...changes });
+  consecutiveFailures: 0, backoffUntil: null, lastError: null, failingSince: null, ...changes });
 
 it("derives each sync phase from status timestamps", () => {
   expect(sourcePhase(source(), now)).toBe("waiting");

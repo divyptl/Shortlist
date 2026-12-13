@@ -2,13 +2,16 @@
 
 import * as React from "react";
 import { Check, Eye, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { Opportunity, type ProfileData, type SourceConfig, type SourceStatus } from "../../contracts/types";
+import { Opportunity, type ProfileData, type RemovedSource, type SourceConfig, type SourceStatus } from "../../contracts/types";
+import { FAILING_DAYS, NOT_FOUND_DAYS, removalDue, sourceHealth } from "../../shared/source-health";
 import { Button, Field, LabeledSelect } from "../../ui/primitives";
 import { api, ApiFailure } from "@/client/api";
 import { boardKey, boardProviders, boardUrl, bulkLimit, detectBoard, filterStarters, isBoardConfig, isBoardProvider, parseBulk, profileRegions,
   starterRegions, unsupportedUrl, type BoardConfig, type BoardProvider, type BulkRow, type StarterRegion } from "./boards";
 
 type SourceStatusData = typeof SourceStatus._output;
+type RemovedData = typeof RemovedSource._output;
+type SourceFilter = "all" | "failing" | "paused" | "removed";
 type SourceConfigData = typeof SourceConfig._output;
 type Provider = SourceConfigData["provider"];
 
@@ -66,12 +69,20 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
   const [bulkResults, setBulkResults] = React.useState<Record<number, string>>({});
   const [starterType, setStarterType] = React.useState<string>("profile");
   const [starterRegion, setStarterRegion] = React.useState<string>("profile");
+  const [filter, setFilter] = React.useState<SourceFilter>("all");
+  const [search, setSearch] = React.useState("");
+  const [removed, setRemoved] = React.useState<RemovedData[]>([]);
+  const [pruneFailing, setPruneFailing] = React.useState<boolean | null>(null);
 
   const refresh = React.useCallback(async () => {
     setLoading(true); setError("");
-    try { setSources(await api<SourceStatusData[]>("/api/sources")); }
-    catch (cause) { setError(message(cause)); }
-    finally { setLoading(false); }
+    // The removed list and the setting are extras: if either fails, the sources still show.
+    const [list, gone, workspace] = await Promise.allSettled([api<SourceStatusData[]>("/api/sources"),
+      api<RemovedData[]>("/api/sources/removed"), api<{ pruneFailing: boolean }>("/api/workspace")]);
+    if (list.status === "fulfilled") setSources(list.value); else setError(message(list.reason));
+    if (gone.status === "fulfilled") setRemoved(gone.value);
+    if (workspace.status === "fulfilled") setPruneFailing(workspace.value.pruneFailing);
+    setLoading(false);
   }, []);
   React.useEffect(() => { void refresh(); }, [refresh]);
 
@@ -123,6 +134,34 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
     finally { setWorking(null); }
   }
 
+  async function setPrune(value: boolean) {
+    setWorking("prune"); setError("");
+    try {
+      setPruneFailing((await api<{ pruneFailing: boolean }>("/api/workspace", { method: "PATCH", body: JSON.stringify({ pruneFailing: value }) })).pruneFailing);
+      notify(value ? "Boards that keep failing will be removed automatically." : "Failing boards will stay until you remove them.");
+    } catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); }
+  }
+
+  async function removeShown(list: SourceStatusData[]) {
+    if (!list.length || !window.confirm(`Remove ${list.length} failing ${list.length === 1 ? "source" : "sources"}? Jobs only they found are removed too. Saved applications stay.`)) return;
+    setWorking("bulk-remove"); setError("");
+    let done = 0;
+    for (const source of list) {
+      try { await api<unknown>(`/api/sources/${source.id}`, { method: "DELETE" }); done++; }
+      catch (cause) { setError(message(cause)); }
+    }
+    notify(`Removed ${done} of ${list.length} failing ${list.length === 1 ? "source" : "sources"}.`);
+    setWorking(null); await refresh();
+  }
+
+  async function addBack(entry: RemovedData) {
+    setWorking("add-back"); setError("");
+    try { await api<SourceStatusData>("/api/sources", { method: "POST", body: JSON.stringify(entry.config) }); notify(`${sourceLabel(entry)} added back.`); await refresh(); }
+    catch (cause) { setError(message(cause)); }
+    finally { setWorking(null); }
+  }
+
   async function addAll(boards: BoardConfig[]) {
     const fresh = boards.filter(board => !configured.has(boardKey(board)));
     setWorking("starters"); setError("");
@@ -164,22 +203,49 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
     if (lines.length) editBulk([bulk.trimEnd(), ...lines].filter(Boolean).join("\n"));
   }
 
+  const failing = sources.filter(source => sourceHealth(source) === "failing");
+  const paused = sources.filter(source => !source.enabled);
+  const needle = search.trim().toLowerCase();
+  const visibleSources = (filter === "failing" ? failing : filter === "paused" ? paused : sources)
+    .filter(source => !needle || sourceLabel(source).toLowerCase().includes(needle));
+
   return <section className="settings-section" aria-labelledby="source-settings-title">
     <div className="settings-section-heading"><div><h3 id="source-settings-title">Job sources</h3><p>The company boards and job feeds Shortlist checks for new postings. Shared by all profiles; each is checked automatically.</p></div>
       <Button variant="quiet" size="sm" onClick={() => void refresh()} aria-label="Refresh source status"><RefreshCw aria-hidden="true" /></Button></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
     <div className="settings-panel">
-      {loading && !sources.length ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 ? <p className="settings-muted">No sources configured. Add a company board or public feed below.</p> : (
-        <ul className="settings-source-list">
-          {sources.map(source => <li key={source.id} className="settings-source-row">
-            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last checked ${formatDate(source.lastSuccessAt)}` : "Not checked yet"}</span>{source.lastError && <span className="settings-error-text">{needsKey(source) ? `Not set up. ${keySetup[source.config.provider]}` : source.lastError}</span>}</div>
-            <div className="settings-source-actions"><span className={`settings-status${source.enabled ? " is-enabled" : ""}`}>{source.enabled ? "Enabled" : "Paused"}</span>
+      {loading && !sources.length ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 && !removed.length ? <p className="settings-muted">No sources configured. Add a company board or public feed below.</p> : <>
+        <div className="settings-source-toolbar">
+          <div className="settings-source-filters" role="group" aria-label="Show sources">
+            {([["all", "All", sources.length], ["failing", "Failing", failing.length], ["paused", "Paused", paused.length], ["removed", "Removed", removed.length]] as const).map(([value, label, count]) =>
+              <Button key={value} size="sm" variant={filter === value ? "secondary" : "quiet"} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label} <span className="settings-count">{count}</span></Button>)}
+          </div>
+          {filter !== "removed" && <input type="search" className="settings-source-search" aria-label="Find a source" placeholder="Find a source" value={search} maxLength={120} onChange={event => setSearch(event.target.value)} />}
+        </div>
+        {pruneFailing !== null && <label className="settings-prune">
+          <input type="checkbox" checked={pruneFailing} disabled={working !== null} onChange={event => void setPrune(event.target.checked)} />
+          <span><strong>Remove company boards that keep failing</strong> A board that wasn’t found is removed after {NOT_FOUND_DAYS} days, one failing for any other reason after {FAILING_DAYS} days. Feeds, searches, email alerts and paused sources are never removed. Removed boards are listed under Removed for 30 days and are not added back automatically.</span>
+        </label>}
+        {filter === "failing" && visibleSources.length > 0 && <div className="settings-inline-actions settings-bulk-remove"><Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void removeShown(visibleSources)}><Trash2 aria-hidden="true" /> {working === "bulk-remove" ? "Removing…" : `Remove ${visibleSources.length === 1 ? "this source" : `these ${visibleSources.length}`} now`}</Button></div>}
+        {filter === "removed" ? (removed.length === 0 ? <p className="settings-muted">No boards were removed automatically in the last 30 days.</p> :
+          <div className="settings-source-scroll" role="region" aria-label="Removed sources" tabIndex={0}><ul className="settings-source-list">
+            {removed.map(entry => <li key={entry.removedAt + sourceLabel(entry)} className="settings-source-row">
+              <div className="settings-source-copy"><strong>{sourceLabel(entry)}</strong><span>Removed {formatDate(entry.removedAt)}. {entry.reason}</span></div>
+              <div className="settings-source-actions"><Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void addBack(entry)}><Plus aria-hidden="true" /> Add back</Button></div>
+            </li>)}
+          </ul></div>) : visibleSources.length === 0 ? <p className="settings-muted">{search.trim() ? "No source matches that search." : filter === "failing" ? "No source is failing." : filter === "paused" ? "No source is paused." : "No sources configured. Add a company board or public feed below."}</p> : <>
+        <p className="settings-muted settings-source-count" aria-live="polite">Showing {visibleSources.length} of {sources.length} {sources.length === 1 ? "source" : "sources"}</p>
+        <div className="settings-source-scroll" role="region" aria-label="Configured sources" tabIndex={0}><ul className="settings-source-list">
+          {visibleSources.map(source => { const health = sourceHealth(source); const due = pruneFailing ? removalDue(source) : null; return <li key={source.id} className="settings-source-row">
+            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last checked ${formatDate(source.lastSuccessAt)}` : "Not checked yet"}</span>{source.lastError && <span className="settings-error-text">{needsKey(source) ? `Not set up. ${keySetup[source.config.provider]}` : source.lastError}</span>}
+              {health === "failing" && source.failingSince && <span>Failing since {formatDate(source.failingSince)}{due ? (due.getTime() <= Date.now() ? ". Shortlist will remove it if its next sync also fails." : `. Shortlist will remove it on ${formatDate(due.toISOString())} if it is still failing.`) : "."}</span>}</div>
+            <div className="settings-source-actions"><span className={`settings-status${health === "failing" ? " is-failing" : source.enabled ? " is-enabled" : ""}`}>{health === "failing" ? "Failing" : source.enabled ? "Enabled" : "Paused"}</span>
               <Button size="sm" variant="quiet" disabled={!source.enabled || working !== null} onClick={() => void sync(source)}><RefreshCw aria-hidden="true" /> {working === source.id ? "Syncing…" : "Sync"}</Button>
               <Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void toggle(source)}>{source.enabled ? "Pause" : "Enable"}</Button>
               <Button size="sm" variant="quiet" disabled={working !== null} aria-label={`Remove ${sourceLabel(source)}`} onClick={() => void remove(source)}><Trash2 aria-hidden="true" /></Button></div>
-          </li>)}
-        </ul>
-      )}
+          </li>; })}
+        </ul></div></>}
+      </>}
 
       <form className="settings-add-source" onSubmit={event => void addSource(event)}>
         <h4>Add a source</h4>

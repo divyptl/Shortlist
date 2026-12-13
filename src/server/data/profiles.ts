@@ -17,13 +17,14 @@ export const getProfile = (id: string) => unpackProfile(required(orm().select().
 export const getWorkspace = () => required(orm().select({ activeProfileId: workspace.activeProfileId }).from(workspace).get(), "Workspace");
 // Kept apart from getWorkspace, which backups spread into their strict format.
 export const getWorkspaceSettings = () => required(orm().select({ activeProfileId: workspace.activeProfileId, autoSources: workspace.autoSources,
-  combineEmails: workspace.combineEmails }).from(workspace).get(), "Workspace");
+  combineEmails: workspace.combineEmails, pruneFailing: workspace.pruneFailing }).from(workspace).get(), "Workspace");
 
 /** Changes only the settings given; undefined leaves a setting as it is. */
-export function setWorkspaceSettings(patch: { autoSources?: boolean; combineEmails?: boolean }) {
-  const changes: { autoSources?: boolean; combineEmails?: boolean } = {};
+export function setWorkspaceSettings(patch: { autoSources?: boolean; combineEmails?: boolean; pruneFailing?: boolean }) {
+  const changes: { autoSources?: boolean; combineEmails?: boolean; pruneFailing?: boolean } = {};
   if (patch.autoSources !== undefined) changes.autoSources = patch.autoSources;
   if (patch.combineEmails !== undefined) changes.combineEmails = patch.combineEmails;
+  if (patch.pruneFailing !== undefined) changes.pruneFailing = patch.pruneFailing;
   if (Object.keys(changes).length) orm().update(workspace).set(changes).where(eq(workspace.singleton, 1)).run();
   return getWorkspaceSettings();
 }

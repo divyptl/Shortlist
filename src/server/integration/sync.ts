@@ -8,6 +8,7 @@ import { alertImportStatus, enqueueListingMatch, LOWEST_ALERT_SCORE, mailboxRead
 import { listProfiles } from "../data/profiles";
 import { canonicalKey, getAdapter, scoreListing, truncated } from "../../sources";
 import { failure, rateLimited } from "./http";
+import { NOT_FOUND_ERROR } from "../../shared/source-health";
 
 type Config = z.infer<typeof SourceConfig>;
 const minute = 60000;
@@ -74,7 +75,7 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
       db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started), claim.lastSuccessAt !== null)).immediate();
       processed++;
     }
-    orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null })
+    orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null, failingSince: null })
       .where(eq(sources.id, id)).run();
     const closed = COMPLETE_BOARDS.has(config.provider) && !truncated(signal) ? closeMissing(id, iso(Date.now())) : 0;
     return Response.json({ data: { processed, closed } });
@@ -84,7 +85,8 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
     const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
     const resume = iso(Math.min(Date.now() + delay, Date.UTC(9999, 11, 31)));
     const message = missingSetup(config, credentials, alerts) ?? failureMessage(error);
-    orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message })
+    orm().update(sources).set({ consecutiveFailures: failures, backoffUntil: resume, nextPollAt: resume, lastError: message,
+      failingSince: claim.failingSince ?? iso(started) })
       .where(eq(sources.id, id)).run();
     return failure("unavailable", message);
   }
@@ -139,7 +141,7 @@ export async function syncDueSources() {
 /** A short, actionable reason for a failed sync. Provider details stay out of the message. */
 export function failureMessage(error: unknown) {
   const text = error instanceof SourceError ? error.message : "";
-  if (/HTTP 404/.test(text)) return "This board wasn’t found. Check the board name, or remove this source.";
+  if (/HTTP 404/.test(text)) return NOT_FOUND_ERROR;
   if (/HTTP 429/.test(text)) return "The provider asked Shortlist to slow down. It will retry automatically.";
   if (/HTTP 5\d\d|aborted|timed? ?out/i.test(text)) return "The provider didn’t respond in time. It will retry automatically.";
   if (/too large/.test(text)) return "This board returned more data than Shortlist accepts. Remove it or try again later.";

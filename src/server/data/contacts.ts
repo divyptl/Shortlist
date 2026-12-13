@@ -34,14 +34,14 @@ export function contactsAt(company: string): Array<z.infer<typeof ContactMatch>>
     .slice(0, MAX_MATCHES);
 }
 
-/** The address book for Settings, searched by name, company or position. */
-export function searchContacts(query: string, limit: number) {
+/** The address book for Settings, searched by name, company or position; `offset` skips earlier pages of the same order. */
+export function searchContacts(query: string, limit: number, offset = 0) {
   const q = query.trim().toLowerCase();
   const where = q ? or(sql`instr(lower(${contacts.name}), ${q}) > 0`, sql`instr(lower(${contacts.company}), ${q}) > 0`,
     sql`instr(lower(coalesce(${contacts.position}, '')), ${q}) > 0`) : undefined;
   const total = orm().select({ n: sql<number>`count(*)` }).from(contacts).where(where).get()?.n ?? 0;
   const linkedin = orm().select({ n: sql<number>`count(*)` }).from(contacts).where(eq(contacts.source, "linkedin")).get()?.n ?? 0;
-  const rows = orm().select().from(contacts).where(where).orderBy(sql`lower(${contacts.name})`, asc(contacts.company), asc(contacts.id)).limit(limit).all();
+  const rows = orm().select().from(contacts).where(where).orderBy(sql`lower(${contacts.name})`, asc(contacts.company), asc(contacts.id)).limit(limit).offset(offset).all();
   return { contacts: rows.map(unpack), total, linkedin };
 }
 

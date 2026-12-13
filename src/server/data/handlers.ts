@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WatchInput, WebUrl, WorkspacePatch } from "../../contracts/types";
+import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, RemovedSource, SourceConfig, SourcePatch, WatchInput, WebUrl, WorkspacePatch } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
 import { autoMaintainSources, automationStatus } from "../integration/discovery";
+import { recentlyRemovedSources } from "../integration/prune";
 import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
@@ -40,6 +41,7 @@ export const automationRun = endpoint(() => {
 });
 export const activePut = endpoint(async req => data(selectProfile((await parse(ProfileRef, req)).profileId)));
 export const sourcesGet = endpoint(() => data(listSources()));
+export const sourcesRemovedGet = endpoint(() => data(recentlyRemovedSources().filter(entry => RemovedSource.safeParse(entry).success)));
 export const sourcesPost = endpoint(async req => {
   const config = await parse(SourceConfig, req);
   if (config.provider === "email-alerts" && !alertImportStatus().enabled) {
