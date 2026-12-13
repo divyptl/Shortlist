@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowDownUp, ArrowUp, CalendarDays, CircleSlash, Clock3, MapPin, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowUp, CalendarDays, CircleSlash, Clock3, MapPin, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { Stage } from "../../contracts/types";
 import { Button, Menu } from "../../ui/primitives";
 import { nextEvent, shortDate, sortedRows, stageIcons, type Row, type SortKey, type StageName } from "./model";
@@ -13,17 +13,19 @@ export function ClosedBadge({ row }: { row: Row }) {
   return <span className="pl-closed" title={"No longer listed since " + shortDate(row.listing.closedAt)}><CircleSlash/>Posting closed</span>;
 }
 
-type Props = { rows: Row[]; now: number; move: (row: Row, stage: StageName) => void; busy: Set<string> };
-function MoveMenu({ row, move, busy }: Pick<Props, "move" | "busy"> & { row: Row }) {
+type Props = { rows: Row[]; now: number; move: (row: Row, stage: StageName) => void; remove: (row: Row) => void; busy: Set<string> };
+function MoveMenu({ row, move, remove, busy }: Pick<Props, "move" | "remove" | "busy"> & { row: Row }) {
   return <Menu.Root><Menu.Trigger asChild><Button variant="quiet" size="sm" className="pl-icon"
-    disabled={busy.has(row.application.id)} aria-label={`Move ${row.listing.title} to another stage`}><MoreHorizontal/></Button></Menu.Trigger>
+    disabled={busy.has(row.application.id)} aria-label={`Move or remove ${row.listing.title}`}><MoreHorizontal/></Button></Menu.Trigger>
     <Menu.Portal><Menu.Content className="pl-menu" align="end" sideOffset={4}><Menu.Label>Move to stage</Menu.Label>
       {Stage.options.map(stage => { const Icon = stageIcons[stage]; return <Menu.Item key={stage}
         disabled={stage === row.application.stage} onSelect={() => move(row, stage)}><Icon/>{stage}</Menu.Item>; })}
+      <Menu.Separator className="pl-menu-separator"/>
+      <Menu.Item className="pl-menu-danger" onSelect={() => remove(row)}><Trash2/>Remove</Menu.Item>
     </Menu.Content></Menu.Portal></Menu.Root>;
 }
 
-export function Board({ rows, now, move, busy, shown, add }: Props & { shown: StageName[]; add: (stage: StageName) => void }) {
+export function Board({ rows, now, move, remove, busy, shown, add }: Props & { shown: StageName[]; add: (stage: StageName) => void }) {
   const [hover, setHover] = useState<StageName | null>(null);
   return <div className="pl-board" role="region" aria-label="Application board" tabIndex={0}>
     {shown.map(stage => {
@@ -44,7 +46,7 @@ export function Board({ rows, now, move, busy, shown, add }: Props & { shown: St
             onDragStart={e => { e.dataTransfer.setData("application/x-shortlist", row.application.id); e.dataTransfer.effectAllowed = "move"; }}
             onDragEnd={() => setHover(null)}>
             <div className="pl-card-line"><span className="pl-initial" aria-hidden="true">{row.listing.company.trim()[0]}</span>
-              <span className="pl-company">{row.listing.company}</span><MoveMenu row={row} move={move} busy={busy}/></div>
+              <span className="pl-company">{row.listing.company}</span><MoveMenu row={row} move={move} remove={remove} busy={busy}/></div>
             <Link className="pl-title" href={`/applications/${row.application.id}`}>{row.listing.title}</Link>
             {row.listing.location && <span className="pl-meta"><MapPin/>{row.listing.location}</span>}
             <ClosedBadge row={row}/>
@@ -60,7 +62,7 @@ export function Board({ rows, now, move, busy, shown, add }: Props & { shown: St
 const columns: Array<{ key: SortKey; label: string }> = [{ key: "company", label: "Company" }, { key: "role", label: "Role" },
   { key: "stage", label: "Stage" }, { key: "movement", label: "Last movement" }, { key: "event", label: "Next event" }];
 
-export function PipelineTable({ rows, now, move, busy }: Props) {
+export function PipelineTable({ rows, now, move, remove, busy }: Props) {
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "movement", asc: false });
   return <div className="pl-table-wrap" role="region" aria-label="Application table" tabIndex={0}><table className="pl-table">
     <thead><tr>{columns.map(({ key, label }) => {
@@ -73,6 +75,6 @@ export function PipelineTable({ rows, now, move, busy }: Props) {
       const Icon = stageIcons[row.application.stage], event = nextEvent(row, now);
       return <tr key={row.application.id}><td>{row.listing.company}</td><td><Link href={`/applications/${row.application.id}`}>{row.listing.title}</Link></td>
         <td><span className="pl-meta"><Icon/>{row.application.stage}</span> <ClosedBadge row={row}/></td><td>{shortDate(row.application.movedAt)}</td>
-        <td>{event ? `${shortDate(event.startsAt)} · ${event.title}` : "—"}</td><td><MoveMenu row={row} move={move} busy={busy}/></td></tr>;
+        <td>{event ? `${shortDate(event.startsAt)} · ${event.title}` : "—"}</td><td><MoveMenu row={row} move={move} remove={remove} busy={busy}/></td></tr>;
     })}</tbody></table></div>;
 }

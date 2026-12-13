@@ -4,7 +4,7 @@ import { Columns3, Layers3, List, Plus, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { api } from "@/client/api";
 import { Stage, type ApplicationData } from "../../contracts/types";
-import { Button, EmptyState, ErrorState, Field, LoadingState } from "../../ui/primitives";
+import { Button, Dialog, EmptyState, ErrorState, Field, LoadingState } from "../../ui/primitives";
 import { AddDialog } from "./add";
 import { Discovery, type DiscoveryOptions } from "./discovery";
 import { FilterControls } from "./filters";
@@ -31,6 +31,7 @@ function PipelineView({ profileId, view, add, discovery: discoveryOptions = { se
   const focusTarget = useRef<HTMLElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(new Set<string>());
+  const [removing, setRemoving] = useState<Row | null>(null);
   const layoutKey = `shortlist.v1.pipeline.layout.${profileId}`;
   const filtersKey = `shortlist.v1.pipeline.filters.${profileId}`;
   function openAdd(stage: StageName = "Saved") {
@@ -64,6 +65,16 @@ function PipelineView({ profileId, view, add, discovery: discoveryOptions = { se
     } catch (e) { setNotice(errorMessage(e)); refresh(); }
     finally { setBusy(prev => { const next = new Set(prev); next.delete(row.application.id); return next; }); }
   }
+  async function remove(row: Row) {
+    if (busy.has(row.application.id)) return;
+    setBusy(prev => new Set([...prev, row.application.id])); setNotice("");
+    try {
+      await api(`/api/applications/${row.application.id}?expectedVersion=${row.application.version}`, { method: "DELETE" });
+      setRows(prior => prior?.filter(r => r.application.id !== row.application.id) ?? null);
+      setNotice(`${row.listing.title} at ${row.listing.company} removed.`);
+    } catch (e) { setNotice(errorMessage(e)); refresh(); }
+    finally { setRemoving(null); setBusy(prev => { const next = new Set(prev); next.delete(row.application.id); return next; }); }
+  }
   const now = Date.now();
   const visible = visibleRows(rows ?? [], filters, now);
   const filtered = !!(filters.text || filters.company || filters.stage !== "all" || filters.deadline !== "all");
@@ -93,8 +104,16 @@ function PipelineView({ profileId, view, add, discovery: discoveryOptions = { se
       !rows.length ? <EmptyState icon={<Layers3/>} title="No applications yet" description="Save a job from Jobs, or add one you found elsewhere."
         action={<div className="pl-empty-actions"><Link className="ui-button ui-button-primary ui-button-md" href="/discovery">Browse jobs</Link><Button variant="secondary" onClick={() => openAdd()}><Plus/>Add manually</Button></div>}/> :
       !visible.length ? <EmptyState icon={<SlidersHorizontal/>} title="No applications match these filters" action={<Button onClick={() => setFilters(emptyFilters)}>Reset filters</Button>}/> :
-      layout === "board" ? <Board rows={visible} now={now} shown={filtered && filters.stage !== "all" ? [filters.stage] : Stage.options} move={move} busy={busy} add={openAdd}/> :
-      <PipelineTable rows={visible} now={now} move={move} busy={busy}/>}
+      layout === "board" ? <Board rows={visible} now={now} shown={filtered && filters.stage !== "all" ? [filters.stage] : Stage.options} move={move} remove={setRemoving} busy={busy} add={openAdd}/> :
+      <PipelineTable rows={visible} now={now} move={move} remove={setRemoving} busy={busy}/>}
+    <Dialog.Root open={!!removing} onOpenChange={open => { if (!open && !(removing && busy.has(removing.application.id))) setRemoving(null); }}>
+      {removing && <Dialog.Portal><Dialog.Overlay/><Dialog.Content className="pl-dialog">
+        <Dialog.Title>Remove application?</Dialog.Title>
+        <Dialog.Description>Remove {removing.listing.title} at {removing.listing.company}, with its notes, events and timeline? This can’t be undone. The job stays in Jobs, so you can save it again.</Dialog.Description>
+        <footer><Button disabled={busy.has(removing.application.id)} onClick={() => setRemoving(null)}>Cancel</Button>
+          <Button variant="danger" disabled={busy.has(removing.application.id)} onClick={() => void remove(removing)}>Remove application</Button></footer>
+      </Dialog.Content></Dialog.Portal>}
+    </Dialog.Root>
     {adding && <AddDialog profileId={profileId} initialStage={adding} returnFocus={focusTarget.current ?? search.current} close={() => setAdding(null)}
       added={() => { setAdding(null); setNotice("Application added to the pipeline."); refresh(); }}/>}
   </section>;

@@ -33,6 +33,8 @@
 .pl-menu [role="menuitem"] { display: flex; align-items: center; gap: var(--space-2); min-height: 30px; padding: var(--space-1) var(--space-2); cursor: pointer; border-radius: var(--radius-control); }
 .pl-menu [data-highlighted] { outline: 0; background: var(--hover); }
 .pl-menu [data-disabled] { opacity: .45; }
+.pl-menu .pl-menu-separator { height: var(--hairline); margin: var(--space-1) 0; background: var(--line); }
+.pl-menu .pl-menu-danger { color: var(--danger); }
 .pl-menu>div:first-child { color: var(--muted); font-size: var(--type-caption); padding: var(--space-2); }
 .pl-pop { display: grid; gap: var(--space-3); padding: var(--space-4); width: min(280px,calc(100vw - 24px)); }
 .pl-pop form, .pl-dialog form { display: grid; gap: var(--space-3); }
