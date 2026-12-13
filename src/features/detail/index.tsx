@@ -1,10 +1,8 @@
 "use client";
 
 import {foundOn} from "@/features/pipeline/platforms";
-import { skillsUnset } from "@/features/pipeline/job-filters";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 import { ArrowUpRight, CalendarDays, CircleSlash, Clock3, Copy as CopyIcon, MapPin, MessageSquareReply, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { ApplicationDetail, Duplicate, Stage } from "@/contracts/types";
 import { api } from "@/client/api";
@@ -13,11 +11,17 @@ import { Button, Dialog, ErrorState, LabeledSelect, LoadingState } from "@/ui/pr
 import { DetailsForm } from "./details-form";
 import { EventForm } from "./event-form";
 import { MessageTemplates } from "./messages";
+import { People } from "./people";
+import { ResumeCheck } from "./resume-check";
 import styles from "./detail.module.css";
 
 type RecordDetail = z.infer<typeof ApplicationDetail>;
 type Event = RecordDetail["events"][number];
 type Panel = { kind: "details" } | { kind: "event"; event?: Event } | { kind: "delete"; event: Event };
+type Preset = { kind: string; contact?: { name: string; email: string | null; url?: string | null } };
+const ProfileSkills = z.object({ skills: z.array(z.string()).default([]), resume: z.object({ skills: z.array(z.string()) }).nullish() })
+  .transform(p => [...new Set([...p.skills, ...(p.resume?.skills ?? [])])]);
+const noFit = { met: [], missing: [], total: 0 };
 const actors = { user: "You", scheduler: "Scheduler", import: "Import" };
 const message = (error: unknown) => error instanceof Error ? error.message : "Please try again.";
 
@@ -35,6 +39,10 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [busy, setBusy] = useState(false);
   const [duplicates, setDuplicates] = useState<z.infer<typeof Duplicate>[]>([]);
+  const [skills, setSkills] = useState<string[] | null>();
+  const [skillsAttempt, setSkillsAttempt] = useState(0);
+  const [preset, setPreset] = useState<Preset>();
+  const messagesHeading = useRef<HTMLHeadingElement>(null);
   const locked = useRef(false);
   const opener = useRef<HTMLElement | null>(null);
   const eventHeading = useRef<HTMLHeadingElement>(null);
@@ -53,6 +61,14 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
       .then(value => { if (!controller.signal.aborted) setDuplicates(Duplicate.array().parse(value)); }).catch(() => { /* The warning is optional. */ });
     return () => controller.abort();
   }, [company, title, profileId, id]);
+  useEffect(() => {
+    if (!profileId) return;
+    const controller = new AbortController();
+    api<unknown>("/api/profiles/" + encodeURIComponent(profileId), { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setSkills(ProfileSkills.parse(value)); })
+      .catch(() => { if (!controller.signal.aborted) setSkills(null); });
+    return () => controller.abort();
+  }, [profileId, skillsAttempt]);
   const format = (iso: string) => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
   function open(next: Panel, trigger: HTMLElement) {
     opener.current = trigger; setError(""); setPanel(next);
@@ -80,8 +96,11 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
     onRetry={() => { setLoadError(""); setAttempt(a => a + 1); }} /> :
     <div className={styles.columns}><LoadingState label="Loading application details" rows={7}/><LoadingState label="Loading timeline" rows={4}/></div>;
   const { application, listing, events, history } = detail, { details } = application;
-  const fit = detail.match?.fit ?? { met: [], missing: [], total: 0 };
-  const noSkills = !!detail.match && skillsUnset(detail.match.reasons);
+  const fit = detail.match?.fit ?? noFit;
+  function ask(contact: NonNullable<Preset["contact"]>) {
+    setPreset({ kind: "referral", contact: { name: contact.name, email: contact.email, url: contact.url ?? null } });
+    messagesHeading.current?.scrollIntoView({ behavior: "smooth", block: "start" }); messagesHeading.current?.focus({ preventScroll: true });
+  }
   const sortedEvents = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   return <article className={styles.view}>
     <header className={styles.header}><div className={styles.title}>
@@ -113,20 +132,21 @@ function DetailRecord({ id, timeZone }: { id: string; timeZone: string }) {
         <div className={styles.block}><h3>Additional links</h3>{details.links.length ? <ul>{details.links.map((link,i) =>
           <li key={i}><a href={link} target="_blank" rel="noreferrer">{link} <ArrowUpRight aria-hidden="true" /></a></li>)}</ul> : <p>No links added.</p>}</div>
       </section>
-      <section className={styles.card} aria-labelledby="messages-title"><header><h2 id="messages-title"><CopyIcon aria-hidden="true" />Message templates</h2>
+      <People company={listing.company} title={listing.title} jobUrl={listing.url} onAsk={ask} />
+      <section className={styles.card} aria-labelledby="messages-title"><header><h2 id="messages-title" ref={messagesHeading} tabIndex={-1}><CopyIcon aria-hidden="true" />Message templates</h2>
         {["Applied", "Online Assessment", "Interviewing"].includes(application.stage) && <Button size="sm" disabled={busy}
           onClick={() => void mutate(route + "/follow-up", "POST", undefined, "Follow-up recorded. The reminder restarts from today.")}>
           <MessageSquareReply aria-hidden="true" />Mark followed up</Button>}</header>
         {application.followedUpAt && <p className={styles.followed}>Last followed up {format(application.followedUpAt)}</p>}
-        <MessageTemplates source={{ title: listing.title, company: listing.company, stage: application.stage, contacts: details.contacts, history, events }} />
+        <MessageTemplates source={{ title: listing.title, company: listing.company, stage: application.stage, contacts: details.contacts, history, events,
+          skills: fit.met, jobUrl: listing.url }} preset={preset} />
       </section>
       <section className={styles.card} aria-labelledby="skills-fit-title"><header><h2 id="skills-fit-title">{detail.match ? `Fits your preferences · ${detail.match.score}%` : "Preference score unavailable"}</h2>
-        <strong>{!fit.total ? "No recognized requirements" : noSkills ? `Add skills to compare (${fit.total} listed)` : `You meet ${fit.met.length} of ${fit.total} requirements`}</strong></header>
-        {fit.total && noSkills ? <><p>Add skills or upload a resume in <Link href="/profile">your profile</Link> to see which of these you meet.</p>
-          <div className={`${styles.skillFit} ${styles.skillFitSingle}`}><div><h3>Requirements this listing names</h3><ul>{fit.missing.map(skill => <li key={skill}>{skill}</li>)}</ul></div></div></>
-          : fit.total ? <div className={styles.skillFit}><div><h3>Requirements met by your profile</h3>{fit.met.length ? <ul>{fit.met.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>No listed requirements matched your skills yet.</p>}</div>
-          <div><h3>Requirements missing from your profile</h3>{fit.missing.length ? <ul>{fit.missing.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>You meet all recognized listing requirements.</p>}</div></div>
-          : <p>We did not detect skills from this listing. Check the listing description for full details.</p>}
+        </header>
+        {skills === undefined ? <LoadingState label="Loading your skills" rows={3}/>
+          : skills === null ? <ErrorState title="Could not load your profile skills" description="The resume check needs your profile to compare skills."
+            onRetry={() => { setSkills(undefined); setSkillsAttempt(a => a + 1); }} />
+          : <ResumeCheck title={listing.title} requirements={listing.requirements} fit={fit} profileSkills={skills} />}
       </section>
       <section className={styles.card}><header><h2 tabIndex={-1} ref={eventHeading}>Scheduled events</h2>
         <Button size="sm" disabled={busy} onClick={e => open({ kind: "event" }, e.currentTarget)}><Plus aria-hidden="true" />Add event</Button></header>

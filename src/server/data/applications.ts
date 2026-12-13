@@ -52,6 +52,57 @@ export function moveApplication(id: string, input: z.infer<typeof MoveStage>, ac
   }).immediate();
 }
 
+/**
+ * One-click apply from Jobs: tracks the listing at Applied, or moves it there from Saved. A later stage is left as it is.
+ * movedAt becomes now when the stage changes, so the follow-up reminder counts from the moment you applied.
+ */
+export function applyToListing(profileId: string, listingId: string, now = new Date().toISOString()) {
+  return getDb().transaction(() => {
+    getProfile(profileId);
+    getListing(listingId);
+    const existing = orm().select().from(applications)
+      .where(sql`${applications.profileId} = ${profileId} and ${applications.listingId} = ${listingId}`).get();
+    if (!existing) {
+      const application = orm().insert(applications).values({
+        id: randomUUID(), profileId, listingId, stage: "Applied", movedAt: now, createdAt: now,
+        details: { notes: "", contacts: [], links: [], resumeVersion: null, pay: null },
+      }).returning().get();
+      orm().insert(transitions).values({ id: randomUUID(), applicationId: application.id, at: now, from: null, to: "Applied", actor: "user" }).run();
+      return { application, created: true, previousStage: null };
+    }
+    if (existing.stage !== "Saved") return { application: existing, created: false, previousStage: existing.stage };
+    return { application: moveApplication(existing.id, { stage: "Applied", expectedVersion: existing.version }, "user", now), created: false, previousStage: existing.stage };
+  }).immediate();
+}
+
+/**
+ * Reverses a one-click apply that moved a tracked listing from Saved: removes that Saved→Applied transition and restores
+ * Saved with the stage time it had before, so reports and the dashboard never count the undone apply. Fails with a
+ * conflict if the application changed since (expectedVersion) or its latest stage change is not that apply.
+ */
+export function undoApply(id: string, listingId: string, expectedVersion: number) {
+  return getDb().transaction(() => {
+    const application = checkVersion(id, expectedVersion);
+    if (application.listingId !== listingId) throw new DataError("not_found", "Application was not found.");
+    const [last, previous] = orm().select().from(transitions).where(eq(transitions.applicationId, id))
+      .orderBy(sql`${transitions.at} desc`, sql`rowid desc`).limit(2).all();
+    if (application.stage !== "Applied" || !last || last.from !== "Saved" || last.to !== "Applied" || last.actor !== "user") {
+      throw new DataError("conflict", "This application changed. Reload it and try again.");
+    }
+    orm().delete(transitions).where(eq(transitions.id, last.id)).run();
+    return orm().update(applications).set({ stage: "Saved", movedAt: previous?.at ?? application.createdAt, version: application.version + 1 })
+      .where(eq(applications.id, id)).returning().get();
+  }).immediate();
+}
+
+/** Deletes an application with its history and events. expectedVersion, when given, guards against deleting one that changed since. */
+export function deleteApplication(id: string, expectedVersion?: number) {
+  getDb().transaction(() => {
+    if (expectedVersion !== undefined) checkVersion(id, expectedVersion);
+    required(orm().delete(applications).where(eq(applications.id, id)).returning({ id: applications.id }).get(), "Application");
+  }).immediate();
+}
+
 export function applicationDetail(id: string) {
   const application = getApplication(id);
   const matched = orm().select({ score: matches.score, reasons: matches.reasons, fit: matches.fit }).from(matches)

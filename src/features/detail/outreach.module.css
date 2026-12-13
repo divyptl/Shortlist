@@ -1,0 +1,16 @@
+.counter { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.over { color: var(--warning); }
+.overNote { color: var(--danger); }
+.hint { margin: 0; color: var(--muted); font-size: var(--type-caption); line-height: var(--leading-body); }
+.people { display: grid; gap: var(--space-3); }
+.people h3 { margin: 0; font-size: var(--type-body); font-weight: 600; }
+.people ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.person { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
+  padding: var(--space-2) 0; border-bottom: var(--hairline) solid var(--line); }
+.person:last-child { border-bottom: 0; }
+.personCopy { min-width: 0; display: grid; gap: 2px; }
+.personCopy span { color: var(--muted); font-size: var(--type-caption); }
+.personLinks { display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-size: var(--type-caption); }
+.personLinks a { color: var(--accent); }
+.possibly { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--type-caption); font-weight: 550; }
+.hint a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

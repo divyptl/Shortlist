@@ -57,6 +57,13 @@
       "when": 1797141725242,
       "tag": "0007_scoring_version",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797143701510,
+      "tag": "0008_round3",
+      "breakpoints": true
     }
   ]
 }

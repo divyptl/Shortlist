@@ -4,10 +4,12 @@ import { z } from "zod";
 import { Id, Instant, ListingInput, type ListingData, type ListingFilters } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { applications, listings, matches, origins, sources } from "../../db/schema";
+import { companyKey } from "../../shared/company-key";
 import { countryOptions, locationCountry } from "../../shared/countries";
 import { canonicalKey } from "../../sources";
 import { extractRequirements } from "../../sources/skill-taxonomy";
 import { DataError, required } from "./errors";
+import { visibleCondition } from "./visibility";
 import { matchForProfile } from "./matching";
 import { getProfile, listProfiles } from "./profiles";
 
@@ -55,7 +57,7 @@ type Filters = z.infer<typeof ListingFilters> & { fullyMeetsRequirements?: boole
 
 /** SQL conditions for discovery filters, shared by the page query and the total count. */
 function filterConditions(profileId: string, filters: Filters) {
-  const conditions: Array<SQL | undefined> = [eq(matches.profileId, profileId), isNull(listings.closedAt)];
+  const conditions: Array<SQL | undefined> = [eq(matches.profileId, profileId), isNull(listings.closedAt), visibleCondition(profileId, listings.id, listings.company)];
   const q = filters.q?.trim().toLocaleLowerCase();
   if (q) {
     const like = "%" + q.replace(/[\\%_]/g, char => "\\" + char) + "%";
@@ -101,12 +103,14 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
   const rows = orm().select().from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
     .where(and(...conditions, after)).orderBy(desc(matches.score), desc(matches.sortAt), desc(matches.listingId))
     .limit(limit + 1).all();
+  const people = getDb().prepare<[string], { count: number }>("SELECT count(*) AS count FROM contacts WHERE company_key=?");
   const data = rows.slice(0, limit).map(({ listings: row, matches: { score, reasons, fit, matchedAt, sortAt } }) => {
     const attribution = orm().select({ origin: origins, config: sources.config }).from(origins)
       .innerJoin(sources, eq(origins.sourceId, sources.id)).where(eq(origins.listingId, row.id))
       .orderBy(origins.sourceId, origins.externalId).all();
     return { listing: unpackListing(row), match: { score, reasons, fit, matchedAt, sortAt },
-      origins: attribution.map(({ origin, config }) => ({ ...origin, provider: config.provider })) };
+      origins: attribution.map(({ origin, config }) => ({ ...origin, provider: config.provider })),
+      contactCount: people.get(companyKey(row.company))?.count ?? 0 };
   });
   const last = data.at(-1);
   const nextCursor = last && rows.length > limit ? Buffer.from(JSON.stringify([last.match.score, last.match.sortAt, last.listing.id])).toString("base64url") : null;
@@ -117,7 +121,7 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
 export function listingCountries(profileId: string) {
   getProfile(profileId);
   return orm().select({ code: listings.country, count: sql<number>`count(*)` }).from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
-    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), sql`${listings.country} is not null`))
+    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), sql`${listings.country} is not null`, visibleCondition(profileId, listings.id, listings.company)))
     .groupBy(listings.country).orderBy(desc(sql`count(*)`)).all()
     .map(row => ({ code: row.code!, name: countryOptions.find(option => option.code === row.code)?.name ?? row.code!, count: row.count }));
 }

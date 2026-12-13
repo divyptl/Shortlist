@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl, WorkspacePatch } from "../../contracts/types";
+import { AddApplication, AlertPreviewQuery, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WatchInput, WebUrl, WorkspacePatch } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
 import { autoMaintainSources, automationStatus } from "../integration/discovery";
@@ -13,7 +13,7 @@ import { createListing, listingCountries, listMatches, lookupListing } from "./l
 import { dashboard } from "./metrics";
 import { findDuplicates, markFollowedUp, todayFor } from "./today";
 import { uploadResume } from "../integration/resume";
-import { createSource, deleteSource, enableSource, setResume, setWeeklyGoal, getProfile, getWorkspaceSettings, listProfiles, listSources, saveProfile, selectProfile, setAutoSources } from "./profiles";
+import { createSource, deleteSource, enableSource, setResume, setWatch, setWeeklyGoal, getProfile, getWorkspaceSettings, listProfiles, listSources, saveProfile, selectProfile, setWorkspaceSettings } from "./profiles";
 
 const ProfileRef = z.strictObject({ profileId: Id });
 export const profilesGet = endpoint(() => data(listProfiles()));
@@ -28,8 +28,10 @@ export const profileGet = endpoint((_, { id }) => data(getProfile(Id.parse(id)))
 export const profilePut = endpoint(async (req, { id }) => data(maintain(saveProfile(await parse(ProfileInput, req), Id.parse(id)))));
 export const workspaceGet = endpoint(() => data(getWorkspaceSettings()));
 export const workspacePatch = endpoint(async req => {
-  const workspace = setAutoSources((await parse(WorkspacePatch, req)).autoSources);
-  return data(workspace.autoSources ? maintain(workspace) : workspace);
+  const patch = await parse(WorkspacePatch, req);
+  const workspace = setWorkspaceSettings(patch);
+  // Turning automation on adds the recommended sources now instead of at the next hourly check.
+  return data(patch.autoSources ? maintain(workspace) : workspace);
 });
 export const automationGet = endpoint(() => data(automationStatus()));
 export const automationRun = endpoint(() => {
@@ -77,6 +79,10 @@ export const eventDelete = endpoint((_, { id }) => {
 });
 const GoalInput = z.strictObject({ weeklyGoal: z.int().min(1).max(100).nullable() });
 export const goalPut = endpoint(async (req, { id }) => data(setWeeklyGoal(Id.parse(id), (await parse(GoalInput, req)).weeklyGoal)));
+export const watchPut = endpoint(async (req, { id }) => {
+  const { company, watch } = await parse(WatchInput, req);
+  return data(setWatch(Id.parse(id), company, watch));
+});
 /** Repeated `titles` and `exclude` values, as the profile form would save them; blank values are ignored. */
 export const alertPreviewGet = endpoint((_, { id }, q) => {
   const profileId = Id.parse(id);

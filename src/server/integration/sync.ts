@@ -17,8 +17,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
  * Stores one posting and scores it for every profile. With `alert`, a posting new to Shortlist that passes the profile's
- * email filters (70% or more by default) is queued for email; a source's first sync passes false, so postings that were
- * already open don't flood the inbox.
+ * email filters (70% or more by default), or is at a watched company (50% or more), is queued for email unless hidden;
+ * a source's first sync passes false, so postings that were already open don't flood the inbox.
  */
 function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string, alert: boolean) {
   const db = orm();
@@ -44,7 +44,7 @@ function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: 
     const sortAt = content.postedAt ?? firstSeenAt;
     db.insert(matches).values({ ...match, profileId: profile.id, listingId: id, matchedAt: seenAt, sortAt })
       .onConflictDoUpdate({ target: [matches.profileId, matches.listingId], set: { ...match, sortAt } }).run();
-    // The profile's email filters (minimum score, titles) decide; scores below the lowest allowed minimum skip the lookup.
+    // The profile's email filters, watched companies and hidden lists decide; scores below 50%, the lowest minimum either uses, skip the lookup.
     if (alert && !existing && match.score >= LOWEST_ALERT_SCORE) enqueueListingMatch(getDb(), profile.id, id, seenAt);
   }
 }

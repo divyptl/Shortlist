@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { z } from "zod";
-import { Stage, type ApplicationData, type CalendarEvent, type ListingData, type MailTestOutcome, type Match, type ProfileInput, type SourceConfig, type Transition, type SkillFit } from "../contracts/types";
+import { Stage, type ApplicationData, type CalendarEvent, type Contact, type MessageTemplate, type ListingData, type MailTestOutcome, type Match, type ProfileInput, type SourceConfig, type Transition, type SkillFit } from "../contracts/types";
 
 const id = () => text().primaryKey();
 const stage = () => text().$type<z.infer<typeof Stage>>();
@@ -18,6 +18,8 @@ export const workspace = sqliteTable("workspace", {
   autoSources: integer("auto_sources", { mode: "boolean" }).notNull().default(true),
   /** The SCORING_VERSION stored matches were scored with; null before the first rescore. */
   scoringVersion: integer("scoring_version"),
+  /** Profiles sending to the same address on the same schedule (time zone, frequency, quiet hours) share one email per slot. */
+  combineEmails: integer("combine_emails", { mode: "boolean" }).notNull().default(true),
 }, t => [check("singleton_one", sql`${t.singleton} = 1`)]);
 export const sources = sqliteTable("sources", {
   id: id(), configKey: text("config_key").notNull().unique(), config: json<z.infer<typeof SourceConfig>>(),
@@ -85,3 +87,25 @@ export const deliveries = sqliteTable("deliveries", {
   payload: json<Record<string, unknown>>(), dueAt: text("due_at").notNull(), attempts: integer().notNull().default(0),
   claimedUntil: text("claimed_until"), claimedBy: text("claimed_by"), sentAt: text("sent_at"), lastError: text("last_error"),
 }, t => [index("delivery_due").on(t.sentAt, t.dueAt)]);
+/** Listings a profile chose not to see again. Tracked applications stay in the pipeline. */
+export const hiddenListings = sqliteTable("hidden_listings", {
+  profileId: text("profile_id").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+  listingId: text("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
+  hiddenAt: text("hidden_at").notNull(),
+}, t => [primaryKey({ columns: [t.profileId, t.listingId] })]);
+/** Companies a profile chose not to see, by companyKey; company keeps the name as the user saw it. */
+export const hiddenCompanies = sqliteTable("hidden_companies", {
+  profileId: text("profile_id").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+  companyKey: text("company_key").notNull(), company: text().notNull(), hiddenAt: text("hidden_at").notNull(),
+}, t => [primaryKey({ columns: [t.profileId, t.companyKey] })]);
+/** People you know, shared by every profile. */
+export const contacts = sqliteTable("contacts", {
+  id: id(), name: text().notNull(), company: text().notNull(), companyKey: text("company_key").notNull(),
+  position: text(), url: text(), email: text(), connectedOn: text("connected_on"),
+  source: text().$type<z.infer<typeof Contact>["source"]>().notNull(), createdAt: text("created_at").notNull(),
+}, t => [index("contact_company").on(t.companyKey), uniqueIndex("contact_person").on(t.name, t.companyKey),
+  check("valid_contact_source", sql`${t.source} in ('linkedin', 'manual')`)]);
+export const messageTemplates = sqliteTable("message_templates", {
+  id: id(), name: text().notNull(), channel: text().$type<z.infer<typeof MessageTemplate>["channel"]>().notNull(),
+  subject: text(), body: text().notNull(), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, t => [check("valid_template_channel", sql`${t.channel} in ('email', 'linkedin')`)]);

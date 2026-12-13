@@ -11,7 +11,7 @@ const now = "2026-12-07T09:00:00.000Z";
 const old = "2026-11-01T10:00:00.000Z";
 // Stored as profiles saved before the email filters existed, so these tests also cover the defaults for old settings.
 const legacy = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false } as const;
-const defaults: Prefs = { ...legacy, alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25 };
+const defaults: Prefs = { ...legacy, alertTitles: [], alertExclude: [], alertMinScore: 70, alertMaxItems: 25, watchCompanies: [], reportFrequency: "monthly" };
 
 function setup(changes: Partial<Prefs> = {}, skills = ["Go"]) {
   const db = new Database(":memory:");
@@ -112,7 +112,7 @@ describe("daily top matches", () => {
   });
 
   it("waits for quiet hours and coexists with the daily digest", async () => {
-    const db = setup({ dailyTopMatches: true, frequency: "daily", quietHours: { start: "08:00", end: "10:00" } }), send = sender();
+    const db = setup({ dailyTopMatches: true, frequency: "daily", reportFrequency: "weekly", quietHours: { start: "08:00", end: "10:00" } }), send = sender();
     listing(db, "x", 80, recent);
     enqueueListingMatch(db, "p", "x", recent);
     await tick(db, "w", () => new Date(now), send);
@@ -145,7 +145,7 @@ describe("daily top matches", () => {
 
 describe("scheduler", () => {
   it("combines Monday discovery and summary, and prevents duplicate sends by competing workers", async () => {
-    const db = setup({ frequency: "weekly" }), send = sender();
+    const db = setup({ frequency: "weekly", reportFrequency: "weekly" }), send = sender();
     enqueueListingMatch(db, "p", "l", now);
     enqueueListingMatch(db, "p", "l", now);
     const clock = () => new Date(now);

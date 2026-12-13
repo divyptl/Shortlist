@@ -1,4 +1,5 @@
 import type { ProfileData } from "../contracts/types";
+import { isWatched } from "../shared/watch-list";
 import { titleMatches, titleWords } from "../shared/titles";
 
 type AlertPrefs = Partial<Pick<ProfileData["preferences"], "alertTitles" | "alertExclude" | "alertMinScore" | "alertMaxItems">>;
@@ -39,3 +40,12 @@ export function topFloor(p: AlertPrefs) {
 }
 /** The lowest email minimum allowed, so a sync can skip lower scores without reading each profile. */
 export const LOWEST_ALERT_SCORE = 50;
+
+/** Watched companies email from this score, the same floor as the daily top matches. */
+export const WATCH_MIN_SCORE = 50;
+/** Whether the company is one the profile watches: the same company, or one name extending the other ("Google", "Google Cloud"). */
+export const watchedCompany = (p: { watchCompanies?: readonly string[] }, company: string) => isWatched(company, p.watchCompanies ?? []);
+/** A posting at a watched company is emailed at once from 50%, when it passes the title filters. */
+export function watchAllowed(p: AlertPrefs & { watchCompanies?: readonly string[] }, listing: { title: string; company: string }, score: number) {
+  return score >= WATCH_MIN_SCORE && watchedCompany(p, listing.company) && alertTitleAllowed(p, listing.title);
+}

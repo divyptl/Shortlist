@@ -45,3 +45,18 @@ export function dashboard(profileId: string, now = new Date().toISOString()) {
 
 /** Applications first moved to Applied during the current Monday-start week in the profile's time zone. */
 export const weekProgress = (profileId: string, now = new Date().toISOString()) => dashboard(profileId, now).weeks[11]!.applications;
+
+/** The calendar month holding `at` in a time zone, as YYYY-MM. */
+export function monthIn(at: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit" }).formatToParts(at);
+  return `${parts.find(p => p.type === "year")!.value}-${parts.find(p => p.type === "month")!.value}`;
+}
+
+/** The months the dashboard report offers, newest first: the current month to date, then the 12 full months before it. */
+export function reportMonths(timeZone: string, now = new Date()) {
+  const [year, month] = monthIn(now, timeZone).split("-").map(Number) as [number, number];
+  return Array.from({ length: 13 }, (_, back) => {
+    const date = new Date(Date.UTC(year, month - 1 - back, 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  });
+}

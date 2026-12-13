@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { getDb, orm } from "../../db/client";
 import { listings, origins, profiles, removedSources, workspace, sources } from "../../db/schema";
 import { ProfileInput, type Resume, type SourceConfig } from "../../contracts/types";
+import { setWatched, WATCH_LIMIT } from "../../shared/watch-list";
 import { DataError, required } from "./errors";
 import { rebuildProfileMatches } from "./matching";
 
@@ -15,13 +16,19 @@ export const listProfiles = () => orm().select().from(profiles).orderBy(profiles
 export const getProfile = (id: string) => unpackProfile(required(orm().select().from(profiles).where(eq(profiles.id, id)).get(), "Profile"));
 export const getWorkspace = () => required(orm().select({ activeProfileId: workspace.activeProfileId }).from(workspace).get(), "Workspace");
 // Kept apart from getWorkspace, which backups spread into their strict format.
-export const getWorkspaceSettings = () => required(orm().select({ activeProfileId: workspace.activeProfileId, autoSources: workspace.autoSources })
-  .from(workspace).get(), "Workspace");
+export const getWorkspaceSettings = () => required(orm().select({ activeProfileId: workspace.activeProfileId, autoSources: workspace.autoSources,
+  combineEmails: workspace.combineEmails }).from(workspace).get(), "Workspace");
 
-export function setAutoSources(autoSources: boolean) {
-  orm().update(workspace).set({ autoSources }).where(eq(workspace.singleton, 1)).run();
+/** Changes only the settings given; undefined leaves a setting as it is. */
+export function setWorkspaceSettings(patch: { autoSources?: boolean; combineEmails?: boolean }) {
+  const changes: { autoSources?: boolean; combineEmails?: boolean } = {};
+  if (patch.autoSources !== undefined) changes.autoSources = patch.autoSources;
+  if (patch.combineEmails !== undefined) changes.combineEmails = patch.combineEmails;
+  if (Object.keys(changes).length) orm().update(workspace).set(changes).where(eq(workspace.singleton, 1)).run();
   return getWorkspaceSettings();
 }
+
+export const setAutoSources = (autoSources: boolean) => setWorkspaceSettings({ autoSources });
 
 export function selectProfile(id: string) {
   return getDb().transaction(() => {
@@ -57,6 +64,19 @@ export function setWeeklyGoal(id: string, weeklyGoal: number | null) {
     const { id: _id, createdAt: _created, ...settings } = profile;
     void _id; void _created;
     orm().update(profiles).set({ settings: ProfileInput.parse({ ...settings, preferences: { ...settings.preferences, weeklyGoal } }) })
+      .where(eq(profiles.id, id)).run();
+    return getProfile(id);
+  }).immediate();
+}
+
+/** Watches or unwatches one company. Matches do not depend on the watch list, so they are not rebuilt. */
+export function setWatch(id: string, company: string, watch: boolean) {
+  return getDb().transaction(() => {
+    const { id: _id, createdAt: _created, ...settings } = getProfile(id);
+    void _id; void _created;
+    const watchCompanies = setWatched(settings.preferences.watchCompanies, company, watch);
+    if (!watchCompanies) throw new DataError("invalid_input", `You can watch up to ${WATCH_LIMIT} companies. Remove one on your profile first.`);
+    orm().update(profiles).set({ settings: ProfileInput.parse({ ...settings, preferences: { ...settings.preferences, watchCompanies } }) })
       .where(eq(profiles.id, id)).run();
     return getProfile(id);
   }).immediate();

@@ -6,6 +6,8 @@
 .meta, .meta span, .meta a, .card h2, .block a { display: inline-flex; align-items: center; gap: var(--space-1); }
 .meta { gap: var(--space-4); flex-wrap: wrap; color: var(--muted); }
 .view a { color: var(--text); text-underline-offset: 3px; }
+/* A link styled as a primary button keeps the button text colour. */
+.view a:global(.ui-button-primary) { color: var(--on-accent); text-decoration: none; }
 .meta a { color: var(--accent); }
 .view svg, .dialog svg { width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); flex-shrink: 0; }
 .stage { align-items: flex-end; }
@@ -69,3 +71,18 @@
 .inline { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--type-caption); }
 .inline input, .inline select { width: auto; max-width: 180px; }
 .copied { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--accent); font-size: var(--type-caption); }
+.resumeCheck { display: grid; gap: var(--space-4); }
+.resumeCheck .block { margin-top: 0; }
+.summary strong { color: var(--text); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.keywords { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--type-caption); }
+.keywords span, .templateLabel { color: var(--muted); font-weight: 550; }
+.tips { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--secondary); }
+.tips strong { color: var(--text); font-weight: 550; }
+.templateLabel { font-size: var(--type-caption); }
+.template { display: block; margin-top: var(--space-1); padding: var(--space-2); border: var(--hairline) dashed var(--control-line); border-radius: var(--radius-control); background: var(--raised); color: var(--text); }
+.honesty { font-size: var(--type-caption); color: var(--muted) !important; margin-top: var(--space-3) !important; }
+.resumeCompact { margin: 0; color: var(--secondary); font-size: var(--type-caption); }
+.resumeCompact summary { cursor: pointer; }
+.resumeCompact .tips { margin-top: var(--space-2); }
+.resumeCompact a { color: var(--accent); }

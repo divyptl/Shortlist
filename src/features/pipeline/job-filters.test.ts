@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { activeFilterCount, emptyJobFilters, filterQuery, isNewListing, newSinceLabel, plainReason, postedLabel, startVisit, VISIT_GAP_MS } from "./job-filters";
+import { activeFilterCount, applyOutcome, emptyJobFilters, filterQuery, isNewListing, isWatched, JobFilters, newSinceLabel, peopleLabel, plainReason, postedLabel, profileSkills, startVisit,
+  setWatched, toggleWatch, VISIT_GAP_MS, WATCH_LIMIT } from "./job-filters";
+import type { ApplicationData } from "../../contracts/types";
 
 describe("job filters", () => {
   it("builds a query with only the filters in use", () => {
@@ -44,5 +46,48 @@ describe("job filters", () => {
     expect(startVisit(visit, now)).toEqual({ ...visit, lastActive: now.toISOString() });
     const later = new Date(Date.parse(visit.lastActive) + VISIT_GAP_MS);
     expect(startVisit(visit, later)).toEqual({ visitStart: later.toISOString(), baseline: visit.visitStart, lastActive: later.toISOString() });
+  });
+
+  it("keeps the watched-only filter in the browser and reads filters stored before it existed", () => {
+    expect(Object.fromEntries(filterQuery({ ...emptyJobFilters, watchedOnly: true }, "p1", false))).toEqual({ profileId: "p1", limit: "50" });
+    expect(activeFilterCount({ ...emptyJobFilters, watchedOnly: true })).toBe(1);
+    const { watchedOnly: _unused, ...stored } = emptyJobFilters;
+    void _unused;
+    expect(JobFilters.parse(stored)).toEqual(emptyJobFilters);
+  });
+  it("matches watched companies by company key, including longer names of the same company", () => {
+    expect(isWatched("Google LLC", ["google"])).toBe(true);
+    expect(isWatched("Google Cloud", ["Google"])).toBe(true);
+    expect(isWatched("Google", ["Google Cloud"])).toBe(true);
+    expect(isWatched("Googleplex", ["Google"])).toBe(false);
+    expect(isWatched("Procter & Gamble", ["procter and gamble co."])).toBe(true);
+    expect(isWatched("Acme", [])).toBe(false);
+  });
+  it("toggles a company on the watch list without touching other entries", () => {
+    expect(toggleWatch(["Stripe"], " Swiggy Pvt Ltd ")).toEqual(["Stripe", "Swiggy Pvt Ltd"]);
+    // Unwatching removes every entry that made the company count as watched, so the star always flips.
+    expect(toggleWatch(["Stripe", "swiggy", "Swiggy Ltd", "Swiggy Instamart"], "Swiggy")).toEqual(["Stripe"]);
+    expect(toggleWatch(["Google"], "Google Cloud")).toEqual([]);
+    expect(toggleWatch(["Google Cloud"], "Google")).toEqual([]);
+    expect(toggleWatch(["Google"], "Googleplex")).toEqual(["Google", "Googleplex"]);
+    expect(setWatched(["Google"], "Google Cloud", true)).toEqual(["Google"]);
+    expect(setWatched(["Stripe"], "Google", false)).toEqual(["Stripe"]);
+    const full = Array.from({ length: WATCH_LIMIT }, (_, i) => `Company ${i}`);
+    expect(toggleWatch(full, "One more")).toBeNull();
+    expect(toggleWatch(full, "company 3")).toHaveLength(WATCH_LIMIT - 1);
+  });
+  it("combines profile and resume skills once each", () => {
+    expect(profileSkills({ skills: ["SQL", "Python"], resume: { fileName: "cv.pdf", uploadedAt: "2026-12-01T00:00:00.000Z", skills: ["python", "Excel"] } }))
+      .toEqual(["SQL", "Python", "Excel"]);
+    expect(profileSkills({ skills: [], resume: null })).toEqual([]);
+  });
+  it("describes the result of Apply and how to undo it", () => {
+    const application = { stage: "Applied" } as ApplicationData;
+    expect(applyOutcome({ application, created: true, previousStage: null }, "Acme")).toEqual({ message: "Marked Applied at Acme.", undo: "delete" });
+    expect(applyOutcome({ application, created: false, previousStage: "Saved" }, "Acme")).toEqual({ message: "Marked Applied at Acme.", undo: "move" });
+    expect(applyOutcome({ application: { ...application, stage: "Interviewing" }, created: false, previousStage: "Interviewing" }, "Acme"))
+      .toEqual({ message: "Your application at Acme is already at Interviewing.", undo: null });
+    expect(peopleLabel(1)).toBe("1 person you know");
+    expect(peopleLabel(3)).toBe("3 people you know");
   });
 });

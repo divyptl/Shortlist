@@ -3,7 +3,8 @@ import nodemailer from "nodemailer";
 import type { z } from "zod";
 import type { MailFailureReason } from "../contracts/types";
 
-export type Item = { label: string; url?: string | null };
+/** heading: a section title, such as the profile a combined email's following items belong to. */
+export type Item = { label: string; url?: string | null; heading?: boolean };
 export type Notice = { subject: string; items: Item[] };
 export type Reason = z.infer<typeof MailFailureReason>;
 type Env = Readonly<Record<string, string | undefined>>;
@@ -21,7 +22,8 @@ function source(url?: string | null) {
 }
 
 export function renderMail({ subject, items }: Notice) {
-  const paragraphs = items.map(({ label, url }) => {
+  const paragraphs = items.map(({ label, url, heading }) => {
+    if (heading) return { text: label + "\n" + "-".repeat(Math.min(label.length, 60)), html: '<h2 style="font-size:18px;margin:28px 0 8px">' + escape(label) + "</h2>" };
     const link = source(url);
     return { text: link ? label + "\n" + link : label,
       html: "<p>" + escape(label) + (link ? '<br><a href="' + escape(link) + '">View listing</a>' : "") + "</p>" };

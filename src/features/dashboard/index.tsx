@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { api } from "@/client/api";
-import { Dashboard } from "@/contracts/types";
+import { Dashboard, MonthlyReport } from "@/contracts/types";
 import { Button, EmptyState, ErrorState, Field, LoadingState } from "@/ui/primitives";
 import styles from "./dashboard.module.css";
 
 type Metrics = z.infer<typeof Dashboard>;
+type Report = z.infer<typeof MonthlyReport>;
 type LoadState =
   | { status: "loading" }
   | { status: "error" }
@@ -22,6 +23,90 @@ const shortDate = new Intl.DateTimeFormat("en", {
   day: "numeric",
   timeZone: "UTC",
 });
+
+const monthName = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
+const formatMonth = (month: string) => monthName.format(new Date(`${month}-01T00:00:00Z`));
+const days = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+type ReportState = { status: "loading" } | { status: "error" } | { status: "ready"; report: Report };
+
+/** One month of activity. months is newest first: the current month to date, then full months. */
+function MonthlyReportPanel({ profileId, months }: { profileId: string; months: string[] }) {
+  const [month, setMonth] = useState(months[1] ?? months[0]!);
+  const [state, setState] = useState<ReportState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<unknown>(`/api/reports/monthly?${new URLSearchParams({ profileId, month })}`, { signal: controller.signal })
+      .then(payload => { if (!controller.signal.aborted) setState({ status: "ready", report: MonthlyReport.parse(payload) }); },
+        () => { if (!controller.signal.aborted) setState({ status: "error" }); });
+    return () => controller.abort();
+  }, [profileId, month, attempt]);
+  const toDate = month === months[0];
+  const title = `${formatMonth(month)}${toDate ? " so far" : ""}`;
+  return <section className={`${styles.panel} ${styles.report}`} aria-labelledby="report-title">
+    <div className={styles.reportHead}>
+      <div><h2 id="report-title">Monthly report</h2><p>Your job search in {title}: applications sent, the replies, interviews and offers that came in, and where those applications are now.</p></div>
+      <Field label="Month"><select value={month} onChange={event => { setState({ status: "loading" }); setMonth(event.target.value); }}>
+        {months.map((value, index) => <option key={value} value={value}>{formatMonth(value)}{index === 0 ? " (to date)" : ""}</option>)}
+      </select></Field>
+    </div>
+    {state.status === "loading" ? <LoadingState label="Loading monthly report" rows={4} />
+      : state.status === "error" ? <ErrorState title="Report unavailable" description="Try loading this month’s report again." onRetry={() => { setState({ status: "loading" }); setAttempt(value => value + 1); }} />
+      : <ReportBody report={state.report} title={title} />}
+  </section>;
+}
+
+function reportIsEmpty(report: Report) {
+  return report.applications === 0 && report.responses === 0 && report.interviews === 0 && report.offers === 0
+    && report.byStage.every(row => row.count === 0) && report.bySource.every(row => row.applications === 0 && row.strongMatches === 0)
+    && report.topCompanies.length === 0;
+}
+
+function ReportBody({ report, title }: { report: Report; title: string }) {
+  if (reportIsEmpty(report)) return <p className={styles.reportEmpty}>Nothing recorded in {title}. Applications you send show up here.</p>;
+  const stages = report.byStage.filter(row => row.count > 0);
+  const peak = Math.max(1, ...stages.map(row => row.count));
+  const tiles: [string, string, string?][] = [
+    ["Applications", String(report.applications)],
+    ["Responses", String(report.responses)],
+    ["Response rate", report.responseRate === null ? "—" : percent.format(report.responseRate), report.responseRate === null ? "No applications sent" : undefined],
+    ["Interviews", String(report.interviews)],
+    ["Offers", String(report.offers)],
+    ["Median days to response", report.medianDaysToResponse === null ? "—" : days.format(report.medianDaysToResponse), report.medianDaysToResponse === null ? "No responses yet" : undefined],
+  ];
+  return <>
+    <dl className={styles.tiles}>{tiles.map(([label, value, note]) => <div key={label}><dt>{label}</dt><dd>{value}</dd>{note && <dd className={styles.tileNote}>{note}</dd>}</div>)}</dl>
+    <div className={styles.reportGrid}>
+      <div>
+        <h3>Where this month’s applications are now</h3>
+        {stages.length ? <table className={styles.table}>
+          <caption className="ui-sr-only">Applications from {title} by current stage</caption>
+          <thead><tr><th scope="col">Stage</th><th scope="col">Applications</th></tr></thead>
+          <tbody>{stages.map(({ stage, count }) => <tr key={stage}><th scope="row">{stage}</th><td><div className={styles.funnelValue}>
+            <span className={styles.track} aria-hidden="true"><span className={styles.fill} style={{ width: `${100 * count / peak}%` }} /></span>{count}</div></td></tr>)}</tbody>
+        </table> : <p>No stages recorded.</p>}
+      </div>
+      <div>
+        <h3>Top companies</h3>
+        {report.topCompanies.length ? <table className={styles.table}>
+          <caption className="ui-sr-only">Companies you applied to most in {title}</caption>
+          <thead><tr><th scope="col">Company</th><th scope="col">Applications</th></tr></thead>
+          <tbody>{report.topCompanies.map(({ company, applications }) => <tr key={company}><th scope="row">{company}</th><td>{applications}</td></tr>)}</tbody>
+        </table> : <p>No applications this month.</p>}
+      </div>
+    </div>
+    {report.bySource.length > 0 && <div className={styles.sources}>
+      <h3>By source</h3>
+      <p>Strong matches are jobs first found by that source this month that match you 70% or more.</p>
+      <div className={styles.scroll}><table className={styles.table}>
+        <caption className="ui-sr-only">Applications, responses and strong matches by job source in {title}</caption>
+        <thead><tr><th scope="col">Source</th><th scope="col">Applications</th><th scope="col">Responses</th><th scope="col">Response rate</th><th scope="col">Strong matches</th></tr></thead>
+        <tbody>{report.bySource.map(row => <tr key={row.provider}><th scope="row">{row.label}</th><td>{row.applications}</td><td>{row.responses}</td>
+          <td>{row.applications ? percent.format(row.responses / row.applications) : "—"}</td><td>{row.strongMatches}</td></tr>)}</tbody>
+      </table></div>
+    </div>}
+  </>;
+}
 
 function GoalPanel({ profileId, goal, onChange }: { profileId: string; goal: Metrics["goal"]; onChange: (target: number | null) => void }) {
   const [editing, setEditing] = useState(false);
@@ -56,7 +141,7 @@ function GoalPanel({ profileId, goal, onChange }: { profileId: string; goal: Met
   </section>;
 }
 
-function DashboardMetrics({ data, total, profileId, onGoal }: { data: Metrics; total: number; profileId: string; onGoal: (target: number | null) => void }) {
+function DashboardMetrics({ data, total, profileId, months, onGoal }: { data: Metrics; total: number; profileId: string; months: string[]; onGoal: (target: number | null) => void }) {
   const { funnel, response } = data;
   const weeks = [...data.weeks].sort((a, b) => a.weekStart.localeCompare(b.weekStart));
   const peakWeek = Math.max(1, ...weeks.map(row => row.applications));
@@ -132,12 +217,13 @@ function DashboardMetrics({ data, total, profileId, onGoal }: { data: Metrics; t
             </table>
           </details>
         </section>
+        <MonthlyReportPanel profileId={profileId} months={months} />
       </div>
     </>
   );
 }
 
-function ProfileDashboard({ profileId, total }: { profileId: string; total: number }) {
+function ProfileDashboard({ profileId, total, months }: { profileId: string; total: number; months: string[] }) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -175,14 +261,14 @@ function ProfileDashboard({ profileId, total }: { profileId: string; total: numb
     );
   }
   const ready = state.data;
-  return <DashboardMetrics data={ready} total={total} profileId={profileId} onGoal={target => setState({ status: "ready", data: { ...ready,
+  return <DashboardMetrics data={ready} total={total} profileId={profileId} months={months} onGoal={target => setState({ status: "ready", data: { ...ready,
     goal: { target, done: ready.goal.done, weeksMet: target === null ? 0 : ready.weeks.filter(week => week.applications >= target).length } } })} />;
 }
 
-export function DashboardView({ profileId, total }: { profileId: string; total:number }) {
+export function DashboardView({ profileId, total, months }: { profileId: string; total: number; months: string[] }) {
   return (
     <section className={styles.dashboard} aria-label="Application dashboard">
-      <ProfileDashboard key={profileId} profileId={profileId} total={total} />
+      <ProfileDashboard key={profileId} profileId={profileId} total={total} months={months} />
     </section>
   );
 }

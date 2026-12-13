@@ -41,6 +41,10 @@ export const Preferences = z.strictObject({
   alertMinScore: z.int().min(50).max(100).default(70),
   /** Most jobs listed in one digest email, best match first. */
   alertMaxItems: z.int().min(5).max(100).default(25),
+  /** Companies to hear about as soon as they post a matching job. */
+  watchCompanies: labels.default([]),
+  /** Activity report email: weekly is the original weekly summary; monthly replaces it with a monthly report. */
+  reportFrequency: z.enum(["monthly", "weekly", "off"]).default("monthly"),
 });
 export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
 /** The hiring season a search targets, such as Summer 2027. Postings that name another season or year rank lower. */
@@ -57,8 +61,10 @@ export const ProfileInput = z.strictObject({
 });
 export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
 /** autoSources: keep recommended sources in step with the active profile without pressing Add recommended. */
-export const Workspace = z.strictObject({ activeProfileId: Id.nullable(), autoSources: z.boolean().default(true) });
-export const WorkspacePatch = z.strictObject({ autoSources: z.boolean() });
+/** combineEmails: profiles sending to the same address on the same schedule (time zone, frequency, quiet hours) share one email per slot. */
+export const Workspace = z.strictObject({ activeProfileId: Id.nullable(), autoSources: z.boolean().default(true), combineEmails: z.boolean().default(true) });
+export const WorkspacePatch = z.strictObject({ autoSources: z.boolean().optional(), combineEmails: z.boolean().optional() })
+  .refine(patch => Object.values(patch).some(value => value !== undefined), "Change at least one setting.");
 const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/);
 export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("greenhouse"), slug }),
@@ -112,6 +118,8 @@ const Origin = z.strictObject({ sourceId: Id, externalId: label, listingId: Id, 
 export const ListingView = z.strictObject({
   listing: Listing, match: Match.extend({ matchedAt: Instant, sortAt: Instant }),
   origins: z.array(Origin.extend({ provider: Provider })),
+  /** People in the address book at the listing's company (same companyKey). Sent by /api/listings. */
+  contactCount: z.int().nonnegative().optional(),
 });
 export class SourceError extends Error {
   readonly name = "SourceError";
@@ -138,9 +146,10 @@ export interface SourceAdapter {
   provider: z.infer<typeof Provider>;
   fetch(config: z.infer<typeof SourceConfig>, context: AdapterContext): AsyncIterable<z.infer<typeof Candidate>>;
 }
-export const Contact = z.strictObject({ name: label, email: z.email().nullable(), referral: z.boolean() });
+/** A person noted on one application. Not to be confused with Contact, the workspace address book. */
+export const ApplicationContact = z.strictObject({ name: label, email: z.email().nullable(), referral: z.boolean() });
 export const Details = z.strictObject({
-  notes: z.string().max(100000), contacts: z.array(Contact).max(100), resumeVersion: label.nullable(),
+  notes: z.string().max(100000), contacts: z.array(ApplicationContact).max(100), resumeVersion: label.nullable(),
   pay: Money.nullable(), links: z.array(WebUrl).max(50),
 });
 export const AddApplication = z.strictObject({
@@ -216,11 +225,57 @@ export const MailStatus = z.strictObject({
 export const DiscoveryDefaults = z.strictObject({
   sources: z.array(SourceStatus), skipped: z.array(z.strictObject({ provider: Provider, reason: z.string() })).default([]),
 });
+/** Body of the hide routes and other requests naming only a profile. */
+export const ProfileRef = z.strictObject({ profileId: Id });
+export const HideCompanyInput = z.strictObject({ profileId: Id, company: label });
+/** Watch or stop watching one company, for the Jobs page star. */
+export const WatchInput = z.strictObject({ company: label, watch: z.boolean() });
+/** A company hidden for one profile. companyKey (see shared/company-key) is what listings are compared on. */
+export const HiddenCompany = z.strictObject({ company: label, companyKey: z.string().min(1).max(2000), hiddenAt: Instant });
+const HiddenListing = z.strictObject({ profileId: Id, listingId: Id, hiddenAt: Instant });
+const nullableText = z.string().trim().max(240).transform(value => value || null).nullable().default(null);
+/** A person in the address book, added by hand or imported from a LinkedIn connections export. connectedOn is YYYY-MM-DD. */
+export const ContactInput = z.strictObject({
+  name: label, company: label, position: nullableText, url: WebUrl.nullable().default(null),
+  email: z.email().max(320).nullable().default(null), connectedOn: z.iso.date().nullable().default(null),
+});
+export const Contact = z.strictObject({
+  id: Id, name: label, company: label, position: label.nullable(), url: WebUrl.nullable(), email: z.email().max(320).nullable(),
+  connectedOn: z.iso.date().nullable(), source: z.enum(["linkedin", "manual"]),
+});
+/** exact: same companyKey as the asked-for company; prefix: one name extends the other, such as Google and Google Cloud. */
+export const ContactMatch = Contact.extend({ match: z.enum(["exact", "prefix"]) });
+export const ContactImportResult = z.strictObject({
+  added: count, updated: count, skipped: count,
+  issues: z.array(z.strictObject({ row: z.int().positive(), message: z.string().max(500) })).max(100),
+});
+export const MessageTemplateInput = z.strictObject({
+  name: label, channel: z.enum(["email", "linkedin"]), subject: nullableText, body: z.string().trim().min(1).max(5000),
+});
+export const MessageTemplate = MessageTemplateInput.extend({
+  id: Id, subject: label.nullable(), createdAt: Instant, updatedAt: Instant,
+});
+/** A calendar month, YYYY-MM. */
+/** Years 1970 to 9998: report bounds are computed for the month and the one after it, which dates outside this range cannot hold. */
+export const Month = z.string().regex(/^(19[7-9]\d|[2-9]\d{3})-(0[1-9]|1[0-2])$/, "Use a month such as 2027-03.")
+  .refine(month => !month.startsWith("9999"), "Use a month such as 2027-03.");
+/** One month of applications for a profile. Sources without a job board origin (added by hand or captured) are "manual". */
+export const MonthlyReport = z.strictObject({
+  month: Month, applications: count, responses: count, responseRate: z.number().min(0).max(1).nullable(),
+  interviews: count, offers: count, medianDaysToResponse: z.number().nonnegative().nullable(),
+  byStage: z.array(z.strictObject({ stage: Stage, count })).max(Stage.options.length),
+  bySource: z.array(z.strictObject({ provider: z.union([Provider, z.literal("manual")]), label, applications: count, responses: count, strongMatches: count })).max(Provider.options.length + 1),
+  topCompanies: z.array(z.strictObject({ company: label, applications: count })).max(10),
+});
+export const ApplyResult = z.strictObject({ application: Application, created: z.boolean(), previousStage: Stage.nullable() });
 export const Backup = z.strictObject({
   formatVersion: z.literal(1), profiles: z.array(Profile).max(100), activeProfileId: Id.nullable(),
   listings: z.array(Listing).max(100000), applications: z.array(Application).max(25000),
   transitions: z.array(Transition).max(250000), events: z.array(CalendarEvent).max(100000),
   sources: z.array(SourceRecord).max(1000), origins: z.array(Origin).max(250000),
+  // Added after format 1 shipped; older backups omit them.
+  contacts: z.array(Contact.extend({ createdAt: Instant })).max(100000).default([]), templates: z.array(MessageTemplate).max(1000).default([]),
+  hiddenListings: z.array(HiddenListing).max(250000).default([]), hiddenCompanies: z.array(HiddenCompany.extend({ profileId: Id })).max(100000).default([]),
 });
 const ErrorBody = z.strictObject({
   message: z.string(), fields: z.record(z.string(), z.string()).optional(),

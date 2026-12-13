@@ -1,6 +1,7 @@
 import { Today } from "../../contracts/types";
 import { getDb } from "../../db/client";
 import { getApplication } from "./applications";
+import { registerCompanyKey, visibleSql } from "./visibility";
 import { weekProgress } from "./metrics";
 import { getProfile, listProfiles } from "./profiles";
 
@@ -14,7 +15,7 @@ type AppRow = { applicationId: string; title: string; company: string; stage: st
 /** What needs attention for one profile: the next 7 days of events, overdue follow-ups, closed postings and new strong matches. */
 export function todayFor(profileId: string, now = new Date().toISOString()) {
   const profile = getProfile(profileId);
-  const db = getDb();
+  const db = registerCompanyKey(getDb());
   const ms = Date.parse(now);
   const week = new Date(ms + 7 * DAY).toISOString();
   const app = "a.id AS applicationId, l.title, l.company, a.stage, a.version, l.url";
@@ -41,6 +42,7 @@ export function todayFor(profileId: string, now = new Date().toISOString()) {
     FROM matches m JOIN listings l ON l.id=m.listing_id
     WHERE m.profile_id=? AND m.score>=70 AND l.closed_at IS NULL AND m.matched_at>=?
     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.profile_id=m.profile_id AND a.listing_id=l.id)
+    AND ${visibleSql("m.profile_id", "l")}
     ORDER BY m.score DESC, m.matched_at DESC, l.id LIMIT 10`).all(profileId, new Date(ms - 7 * DAY).toISOString());
 
   // The same listing saved under another profile is a duplicate worth knowing about before saving it here.

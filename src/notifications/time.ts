@@ -46,3 +46,15 @@ export function eventWindow(kind: string, starts: string, now: string, timezone:
   const days = (Date.parse(local(starts, timezone).date) - Date.parse(local(now, timezone).date)) / DAY;
   return [1, 3, 7].find(window => days <= window)?.toString() ?? null;
 }
+
+/** The instant a local calendar date starts in the time zone: midnight, or the first minute after a gap that skips it. */
+export function startOfLocalDay(date: string, timezone: string) {
+  const target = Date.parse(date + "T00:00:00.000Z");
+  const offset = (at: number) => { const l = local(new Date(at).toISOString(), timezone); return Date.parse(l.date + "T" + l.clock + ":00.000Z") - at; };
+  const first = target - offset(target), second = target - offset(first);
+  // Across a daylight-saving change the two guesses differ; the earlier one still on the date is the start.
+  return new Date([first, second].filter(at => local(new Date(at).toISOString(), timezone).date === date).sort((a, b) => a - b)[0] ?? Math.max(first, second)).toISOString();
+}
+
+/** The monthly report slot: the first of the month that holds today's digest slot. */
+export const monthSlot = (now: string, timezone: string) => digestDate(now, timezone, false).slice(0, 8) + "01";

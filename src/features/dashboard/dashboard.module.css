@@ -81,3 +81,18 @@
 .goalTrack span { display: block; height: 100%; background: var(--accent); }
 .goalForm { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
 .goalForm input { width: 96px; color: var(--text); background: var(--surface); padding: var(--space-2); border-radius: var(--radius-control); border: var(--hairline) solid var(--control-line); font: inherit; }
+
+.report { grid-column: 1 / -1; display: grid; gap: var(--space-4); }
+.report h3 { margin: 0; font-size: var(--type-body); font-weight: 600; }
+.reportHead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.reportHead select { min-height: var(--row-height); padding: var(--space-1) var(--space-2); color: var(--text); background: var(--surface); border: var(--hairline) solid var(--control-line); border-radius: var(--radius-control); font: inherit; }
+.reportEmpty { margin: 0; color: var(--secondary); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-3); margin: 0; }
+.tiles div { min-width: 0; padding: var(--space-3); background: var(--raised); border: var(--hairline) solid var(--line); border-radius: var(--radius-control); }
+.tiles dt { color: var(--muted); font-size: var(--type-caption); }
+.tiles dd { margin: var(--space-1) 0 0; font-size: var(--type-subhead); font-weight: 600; }
+.tiles .tileNote { margin: 0; color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+.reportGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+@container (min-width: 40rem) { .reportGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.sources { min-width: 0; }
+.scroll { overflow-x: auto; }

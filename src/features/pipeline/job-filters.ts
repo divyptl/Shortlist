@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ApplyResult, ProfileData } from "../../contracts/types";
 
 /** Discovery filters as kept in browser storage. Empty strings mean "any". */
 export const JobFilters = z.object({
@@ -11,9 +12,11 @@ export const JobFilters = z.object({
   minScore: z.enum(["", "70", "85"]),
   skills: z.enum(["", "most", "all"]),
   hideTracked: z.boolean(),
+  /** Applied in the browser to the loaded jobs: the server has no company filter. */
+  watchedOnly: z.boolean().default(false),
 });
 export type JobFilterValues = z.infer<typeof JobFilters>;
-export const emptyJobFilters: JobFilterValues = { q: "", type: "", season: "", remote: "", country: "", posted: "", minScore: "", skills: "", hideTracked: false };
+export const emptyJobFilters: JobFilterValues = { q: "", type: "", season: "", remote: "", country: "", posted: "", minScore: "", skills: "", hideTracked: false, watchedOnly: false };
 
 export function activeFilterCount(filters: JobFilterValues) {
   return Object.entries(filters).filter(([key, value]) => key !== "q" && value !== "" && value !== false).length + (filters.q.trim() ? 1 : 0);
@@ -96,3 +99,26 @@ export function startVisit(stored: unknown, now: Date): JobsVisitValue {
 
 export const isNewListing = (firstSeenAt: string, baseline: string | null) => baseline !== null && Date.parse(firstSeenAt) > Date.parse(baseline);
 export const newSinceLabel = (count: number) => `${count.toLocaleString()} new since your last visit`;
+
+export { isWatched, setWatched, toggleWatch, WATCH_LIMIT } from "../../shared/watch-list";
+
+/** Skills a resume check compares against: the profile's own and the resume's, once each regardless of case. */
+export function profileSkills(profile: Pick<ProfileData, "skills" | "resume">) {
+  const seen = new Set<string>();
+  return [...profile.skills, ...profile.resume?.skills ?? []].filter(skill => {
+    const key = skill.trim().toLocaleLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export const peopleLabel = (count: number) => `${count.toLocaleString()} ${count === 1 ? "person" : "people"} you know`;
+
+type Apply = z.infer<typeof ApplyResult>;
+/** What the Jobs page says after Apply, and whether Undo can put things back. */
+export function applyOutcome(result: Apply, company: string): { message: string; undo: "delete" | "move" | null } {
+  if (result.created) return { message: `Marked Applied at ${company}.`, undo: "delete" };
+  if (result.previousStage === "Saved") return { message: `Marked Applied at ${company}.`, undo: "move" };
+  return { message: `Your application at ${company} is already at ${result.application.stage}.`, undo: null };
+}

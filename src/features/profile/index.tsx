@@ -10,7 +10,7 @@ import { ProfileEditor } from "@/features/onboarding";
 import { MailSettings } from "@/features/settings/mail";
 import { Button, Field } from "@/ui/primitives";
 import { CountryPicker } from "@/features/onboarding/countries";
-import { seasonOptions, typeLabels } from "./options";
+import { companyList, companyProblem, reportLabels, seasonOptions, typeLabels } from "./options";
 import "./profile.css";
 
 type Input = z.input<typeof ProfileInput>;
@@ -146,6 +146,8 @@ function AlertsCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
   const [exclude, setExclude] = useState(prefs.alertExclude.join(", "));
   const [minScore, setMinScore] = useState(String(prefs.alertMinScore));
   const [maxItems, setMaxItems] = useState(String(prefs.alertMaxItems));
+  const [watch, setWatch] = useState(prefs.watchCompanies.join("\n"));
+  const [report, setReport] = useState(prefs.reportFrequency);
   const [preview, setPreview] = useState<Preview | "error" | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -169,14 +171,18 @@ function AlertsCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
     if (invalid) { setStatus(invalid); return; }
     if (!scoreValid) { setStatus("Enter a minimum match from 50 to 100."); return; }
     if (!wholeNumber(maxItems, 5, 100)) { setStatus("Enter 5 to 100 jobs per digest."); return; }
+    const watchCompanies = companyList(watch), watchInvalid = companyProblem(watchCompanies);
+    if (watchInvalid) { setStatus(watchInvalid); return; }
     setBusy(true); setStatus("");
     try {
       const input = toInput(profile);
       const next = await api<ProfileData>(`/api/profiles/${profile.id}`, { method: "PUT", body: JSON.stringify({
         ...input, preferences: { ...input.preferences, email: email.trim() || null, frequency,
-          alertTitles, alertExclude, alertMinScore: Number(minScore), alertMaxItems: Number(maxItems) },
+          alertTitles, alertExclude, alertMinScore: Number(minScore), alertMaxItems: Number(maxItems),
+          watchCompanies, reportFrequency: report },
       }) });
-      onSaved(next); setStatus(email.trim() ? "Saved. New matching postings will be emailed to you." : "Saved. Email alerts are off.");
+      onSaved(next); setWatch(next.preferences.watchCompanies.join("\n"));
+      setStatus(email.trim() ? "Saved. New matching postings will be emailed to you." : "Saved. Email alerts are off.");
     } catch (error) { setStatus(message(error)); }
     finally { setBusy(false); }
   }
@@ -187,6 +193,13 @@ function AlertsCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
       <Field label="How often"><select value={frequency} onChange={event => setFrequency(event.target.value as typeof frequency)}>
         <option value="instant">As soon as a match is posted</option><option value="daily">Daily digest at 9:00</option><option value="weekly">Weekly digest, Mondays</option>
       </select></Field>
+      <Field label="Watch companies" hint="Get an email as soon as one of these companies posts a job you match. One company per line.">
+        <textarea rows={3} value={watch} onChange={event => setWatch(event.target.value)} placeholder="None"/></Field>
+      <Field label="Activity report" hint={report === "monthly" ? "At the start of each month: last month’s applications, responses, interviews and best sources."
+        : report === "weekly" ? "Every Monday: last week’s applications and responses, and the week’s interviews and deadlines." : "No activity report emails. The dashboard still shows the monthly report."}>
+        <select value={report} onChange={event => setReport(event.target.value as typeof report)}>
+          {(["monthly", "weekly", "off"] as const).map(value => <option key={value} value={value}>{reportLabels[value]}</option>)}
+        </select></Field>
       <fieldset className="pf-filters"><legend>Email filters</legend>
         <p className="pf-note">These apply to job emails and the daily top matches. Your Jobs list and Today are not filtered.</p>
         <div className="pf-grid">

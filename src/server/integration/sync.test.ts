@@ -47,7 +47,8 @@ it("closes nothing when the sync stopped at the page limit with postings left ov
   expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 1000, closed: 0 });
   board.listed = all.slice(1); board.total = 1000 + 5;
   expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 1000, closed: 0 });
-});
+  // Two syncs of 1,000 postings each: about 2 seconds alone, longer while the whole suite runs in parallel.
+}, 30_000);
 
 it("keeps a stored description when a later sync returns the posting without one", async () => {
   const src = setup(); const board = { listed: [1], total: 1, described: new Set(["1"]) };

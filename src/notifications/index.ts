@@ -2,11 +2,13 @@ import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { MailStatus, MailTestOutcome, ProfileData } from "../contracts/types";
-import { MailError, mailFailureMessage, mailReadiness, type Notice, sendMail } from "./mail";
+import { bestSource, monthlyReport } from "../server/data/reports";
+import { type Item, MailError, mailFailureMessage, mailReadiness, type Notice, sendMail } from "./mail";
 export { mailReadinessLine } from "./mail";
-import { beforeSlot, DAY, digestDate, eventWindow, local, nextPermitted, type Prefs } from "./time";
-import { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor } from "./alerts";
-export { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor } from "./alerts";
+import { beforeSlot, DAY, digestDate, eventWindow, local, monthSlot, nextPermitted, type Prefs } from "./time";
+import { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor, watchAllowed } from "./alerts";
+export { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor, watchAllowed, watchedCompany, WATCH_MIN_SCORE } from "./alerts";
+import { registerCompanyKey, visibleSql } from "../server/data/visibility";
 export { renderCalendar } from "./calendar";
 export { alertImportStatus, mailboxReader } from "./imap";
 
@@ -29,6 +31,9 @@ const closedSelect = `SELECT a.id,l.closed_at,l.title,l.company,l.url FROM appli
 const pending = "sent_at IS NULL AND (claimed_until IS NULL OR claimed_until<=?)";
 
 function prefs(row: ProfileRow): Prefs { return (JSON.parse(row.settings) as ProfileData).preferences; }
+/** Stored settings are read without parsing; profiles saved before the report setting existed get the monthly report. */
+const reportFrequency = (p: Prefs) => (p as Partial<Prefs>).reportFrequency ?? "monthly";
+const profileName = (row: ProfileRow) => (JSON.parse(row.settings) as Partial<ProfileData>).name ?? "Profile";
 /** Whether the profile has skills to compare, the same test scoring uses before it credits skills. */
 function skilled(row: ProfileRow) {
   const s = JSON.parse(row.settings) as Partial<ProfileData>;
@@ -43,13 +48,23 @@ function queue(db: DB, pid: string, kind: string, payload: Payload, due: string)
     VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`).run(randomUUID(), pid, key, kind, JSON.stringify(payload), due);
 }
 
-/** Queues an email for a newly found listing when it passes the profile's email filters. They are checked again at send time. */
+/**
+ * Queues emails for a newly found listing the profile has not hidden. A posting at a watched company queues a 'watch'
+ * email, sent at once whatever the frequency; one passing the email filters queues a 'listing' email for the instant
+ * email or the digest. Both are queued even with instant emails, so a switch to a digest before sending still lists the
+ * posting; sent together they make one email (see batch). Everything is checked again at send time.
+ */
 export function enqueueListingMatch(db: DB, profileId: string, listingId: string, matchedAt: string) {
   const row = profile(db, profileId);
   if (!row || !prefs(row).email) return;
-  const l = db.prepare("SELECT l.title,m.score FROM listings l JOIN matches m ON m.listing_id=l.id WHERE m.profile_id=? AND l.id=?")
-    .get(profileId, listingId) as { title: string; score: number } | undefined;
-  if (l && alertAllowed(prefs(row), l, l.score)) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
+  const p = prefs(row);
+  const l = registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,m.score FROM listings l JOIN matches m ON m.listing_id=l.id
+    WHERE m.profile_id=? AND l.id=? AND ${visibleSql("m.profile_id", "l")}`)
+    .get(profileId, listingId) as { id: string; title: string; company: string; score: number } | undefined;
+  if (!l) return;
+  const watch = watchAllowed(p, l, l.score);
+  if (watch) queue(db, profileId, "watch", { subject: listingId, occurrence: matchedAt }, matchedAt);
+  if (alertAllowed(p, l, l.score)) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
 }
 
 function ghost(db: DB, pid: string, app: App, cutoff: string, now: string) {
@@ -89,7 +104,8 @@ function plan(db: DB, row: ProfileRow, now: string) {
   }
   const weeklySlot = digestDate(now, p.timezone, true);
   const discoverySlot = digestDate(now, p.timezone, p.frequency === "weekly");
-  const summaryDue = beforeSlot(row.created_at, weeklySlot, p.timezone);
+  const report = reportFrequency(p);
+  const summaryDue = report === "weekly" && beforeSlot(row.created_at, weeklySlot, p.timezone);
   const combined = p.frequency === "weekly" || (p.frequency === "daily" && weeklySlot === discoverySlot);
   if (p.frequency !== "instant") {
     const listings = (db.prepare("SELECT id,payload FROM deliveries WHERE profile_id=? AND kind='listing' AND sent_at IS NULL")
@@ -104,6 +120,12 @@ function plan(db: DB, row: ProfileRow, now: string) {
     }
   }
   if (summaryDue && !hasSummary(db, row.id, weeklySlot)) queue(db, row.id, "summary", { subject: "weekly", occurrence: weeklySlot, summary: true }, now);
+  // Due from the digest time on the 1st. Queued only in the month's first week, so an upgrade or a switch to monthly
+  // mid-month does not send last month's report late; a profile created after the slot waits for the next month.
+  const reportSlot = monthSlot(now, p.timezone);
+  if (report === "monthly" && digestDate(now, p.timezone, false) < reportSlot.slice(0, 8) + "08" && beforeSlot(row.created_at, reportSlot, p.timezone)) {
+    queue(db, row.id, "report", { subject: "monthly", occurrence: reportSlot }, now);
+  }
   // A ranked list separate from the digest, which only carries new matches at or above the email minimum.
   const topSlot = digestDate(now, p.timezone, false);
   if (p.dailyTopMatches && beforeSlot(row.created_at, topSlot, p.timezone)) queue(db, row.id, "top", { subject: "top", occurrence: topSlot }, now);
@@ -124,10 +146,11 @@ function listingLabel(l: Listed, hasSkills: boolean) {
 }
 
 type Open = Listed & { id: string; sort_at: string };
-/** Open matched listings that pass the email filters now, best score first, then newest. */
+const openMatch = `SELECT l.id,l.title,l.company,l.location,l.url,m.score,m.fit,m.sort_at FROM listings l JOIN matches m ON m.listing_id=l.id
+  WHERE m.profile_id=? AND l.id=? AND l.closed_at IS NULL AND ${visibleSql("m.profile_id", "l")}`;
+/** Open matched listings, not hidden, that pass the email filters now, best score first, then newest. */
 function emailable(db: DB, pid: string, ids: string[], p: Prefs) {
-  const get = db.prepare(`SELECT l.id,l.title,l.company,l.location,l.url,m.score,m.fit,m.sort_at FROM listings l JOIN matches m ON m.listing_id=l.id
-    WHERE m.profile_id=? AND l.id=? AND l.closed_at IS NULL`);
+  const get = registerCompanyKey(db).prepare(openMatch);
   return [...new Set(ids)].flatMap(id => {
     const l = get.get(pid, id) as Open | undefined;
     return l && alertAllowed(p, l, l.score) ? [l] : [];
@@ -145,34 +168,35 @@ function listingItem(db: DB, l: Open, hasSkills: boolean) {
 }
 
 /**
- * Up to ten open, untracked listings first seen this week, scoring at least the top floor (50%, or a raised
+ * Up to ten open, untracked, unhidden listings first seen this week, scoring at least the top floor (50%, or a raised
  * email minimum) and passing the title filters. Listings already sent in an earlier top-matches email sort
  * after unsent ones, so repeats only fill the list. The chosen ids are written to the delivery so later
  * emails can tell what was sent.
  */
-function topItems(db: DB, r: Row, now: string, p: Prefs, hasSkills: boolean) {
+function topEntries(db: DB, r: Row, now: string, p: Prefs, hasSkills: boolean): Entry[] {
   const ms = Date.parse(now), week = new Date(ms - 7 * DAY).toISOString(), day = new Date(ms - DAY).toISOString();
-  const rows = (db.prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
+  const rows = (registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
     coalesce(l.url,(SELECT o.url FROM origins o WHERE o.listing_id=l.id ORDER BY o.url LIMIT 1)) AS url
     FROM matches m JOIN listings l ON l.id=m.listing_id WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>?
     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.profile_id=m.profile_id AND a.listing_id=l.id)
+    AND ${visibleSql("m.profile_id", "l")}
     ORDER BY l.id IN (SELECT j.value FROM deliveries d, json_each(d.payload,'$.listings') j WHERE d.profile_id=m.profile_id
-      AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND d.last_error IS NULL), m.score DESC, m.sort_at DESC, l.id`)
+      AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND (d.last_error IS NULL OR d.last_error LIKE 'Combined with %')), m.score DESC, m.sort_at DESC, l.id`)
     .all(r.profile_id, topFloor(p), week, r.id) as (Listed & { id: string; seen: string })[])
     .filter(l => alertTitleAllowed(p, l.title)).slice(0, 10);
   db.prepare("UPDATE deliveries SET payload=json_set(payload,'$.listings',json(?)) WHERE id=?").run(JSON.stringify(rows.map(l => l.id)), r.id);
-  return rows.map(l => ({ label: (l.seen > day ? "New · " : "") + listingLabel(l, hasSkills), url: l.url }));
+  return rows.map(l => ({ id: l.id, score: l.score, items: [{ label: (l.seen > day ? "New · " : "") + listingLabel(l, hasSkills), url: l.url }] }));
 }
 
 /**
- * Tries email filters on the open listings first seen in the last week that score at least the lowest allowed
+ * Tries email filters on the open, unhidden listings first seen in the last week that score at least the lowest allowed
  * minimum, with the same rule the notifier uses. `examples` are the best few titles that would be emailed.
  */
 export function alertPreview(db: DB, profileId: string, filters: Parameters<typeof alertAllowed>[0], now = new Date()) {
   const days = 7, since = new Date(now.getTime() - days * DAY).toISOString();
-  const rows = db.prepare(`SELECT l.title,m.score FROM matches m JOIN listings l ON l.id=m.listing_id
-    WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>? ORDER BY m.score DESC, m.sort_at DESC, l.id`)
-    .all(profileId, LOWEST_ALERT_SCORE, since) as { title: string; score: number }[];
+  const rows = (registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,m.score FROM matches m JOIN listings l ON l.id=m.listing_id
+    WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>? AND ${visibleSql("m.profile_id", "l")} ORDER BY m.score DESC, m.sort_at DESC, l.id`)
+    .all(profileId, LOWEST_ALERT_SCORE, since) as { id: string; title: string; company: string; score: number }[]);
   const passing = rows.filter(l => alertAllowed(filters, l, l.score));
   return { days, matching: rows.length, emailed: passing.length, examples: [...new Set(passing.map(l => l.title))].slice(0, 5) };
 }
@@ -193,7 +217,35 @@ function eventItem(e: Event, p: Prefs) {
   return { label: e.kind + " · " + e.title + " at " + e.company + " · " + when.date + " " + when.clock + " (" + p.timezone + ")", url: e.url };
 }
 
-function notice(db: DB, r: Row, p: Prefs, now: string, hasSkills: boolean): Notice | null {
+const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
+const percent = (value: number) => Math.round(value * 100) + "%";
+const monthName = (month: string) => new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
+  .format(Date.parse(month + "-01T00:00:00.000Z"));
+/** The month a report slot covers: the one before the slot's month. */
+function reportedMonth(slot: string) {
+  const [year, month] = slot.split("-").map(Number) as [number, number];
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
+}
+
+function reportItems(db: DB, pid: string, month: string, now: string, p: Prefs): Item[] {
+  const report = monthlyReport(pid, month, p.timezone, db);
+  const items: Item[] = [{ label: plural(report.applications, "application") + " · " + plural(report.responses, "response")
+    + (report.responseRate === null ? "" : " (" + percent(report.responseRate) + " heard back)") + " · "
+    + plural(report.interviews, "interview") + " · " + plural(report.offers, "offer") }];
+  if (report.medianDaysToResponse !== null) items.push({ label: "Typical wait for a response: " + report.medianDaysToResponse + (report.medianDaysToResponse === 1 ? " day" : " days") });
+  const best = bestSource(report);
+  if (best) items.push({ label: best.byRate
+    ? "Best source: " + best.label + " · " + best.responses + " of " + best.applications + " applications heard back (" + percent(best.responses / best.applications) + ")"
+    : "Most applications: " + best.label + " · " + plural(best.applications, "application") });
+  if (report.topCompanies.length) items.push({ label: "Top companies: " + report.topCompanies.slice(0, 5).map(c => c.company + " (" + c.applications + ")").join(", ") });
+  const until = new Date(Date.parse(now) + 7 * DAY).toISOString();
+  const events = db.prepare(eventSelect + " AND e.starts_at>? AND e.starts_at<=? ORDER BY e.starts_at").all(pid, now, until) as Event[];
+  items.push({ label: plural(events.length, "upcoming event") + " in the next 7 days" }, ...events.map(e => eventItem(e, p)));
+  return items;
+}
+
+/** Event, follow-up and closed-posting reminders: one application each, never combined. */
+function reminder(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   const data = JSON.parse(r.payload) as Payload, pid = r.profile_id;
   if (r.kind === "event") {
     const e = db.prepare(eventSelect + " AND e.id=?").get(pid, data.subject) as Event | undefined;
@@ -211,22 +263,131 @@ function notice(db: DB, r: Row, p: Prefs, now: string, hasSkills: boolean): Noti
     return { subject: "A saved posting closed", items: [{ label: app.title + " at " + app.company
       + " is no longer listed on its job board. Check the company site, or mark it Withdrawn in Shortlist.", url: app.url }] };
   }
+  return null;
+}
+
+type Entry = { id: string; score: number; items: Item[] };
+/** One profile's part of an email. `lead` comes first; `entries` are listings, at most `limit` shown. `primary` sections set the subject. */
+type Section = { pid: string; name: string; subject: string; primary: boolean; lead: Item[]; entries: Entry[]; limit: number };
+
+/** Whether a watch email about the listing already went to the profile, so a later instant email would repeat it. */
+function watchSent(db: DB, pid: string, listingId: string) {
+  return !!db.prepare(`SELECT 1 FROM deliveries WHERE profile_id=? AND kind='watch' AND json_extract(payload,'$.subject')=?
+    AND sent_at IS NOT NULL AND (last_error IS NULL OR last_error LIKE 'Combined with %') LIMIT 1`).get(pid, listingId);
+}
+
+/** A delivery's content for its profile, checked against the profile's settings, filters and hidden lists now. */
+function section(db: DB, r: Row, holder: ProfileRow, now: string): Section | null {
+  const p = prefs(holder), data = JSON.parse(r.payload) as Payload, pid = r.profile_id, skills = skilled(holder);
+  const base = { pid, name: profileName(holder), primary: false, lead: [] as Item[], entries: [] as Entry[], limit: Infinity };
   if (r.kind === "top") {
     // Only today's slot is sent, so days queued while mail was down do not arrive as a burst.
-    const items = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topItems(db, r, now, p, hasSkills) : [];
-    return items.length ? { subject: "Your top matches today", items } : null;
+    const entries = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topEntries(db, r, now, p, skills) : [];
+    return entries.length ? { ...base, subject: "Your top matches today", entries } : null;
   }
-  const found = emailable(db, pid, r.kind === "listing" ? [data.subject] : data.listings ?? [], p);
-  const shown = r.kind === "digest" ? found.slice(0, alertSettings(p).maxItems) : found;
-  const items: Notice["items"] = shown.flatMap(l => listingItem(db, l, hasSkills));
-  if (found.length > shown.length) items.push({ label: "And " + (found.length - shown.length) + " more on the Jobs page in Shortlist" });
-  if (data.summary) items.unshift(...summaryItems(db, pid, now, p));
-  if (!items.length) return null;
-  if (r.kind === "listing") {
-    const l = db.prepare("SELECT title,company FROM listings WHERE id=?").get(data.subject) as { title: string; company: string };
-    return { subject: "New posting: " + l.title + " at " + l.company, items };
+  if (r.kind === "report") {
+    // Only this month's report: one held back by an outage is not sent a month late.
+    if (reportFrequency(p) !== "monthly" || data.occurrence !== monthSlot(now, p.timezone)) return null;
+    const month = reportedMonth(data.occurrence);
+    return { ...base, subject: "Your " + monthName(month) + " Shortlist report", lead: reportItems(db, pid, month, now, p) };
   }
-  return { subject: data.summary ? "Your weekly Shortlist summary" : "New postings that match you", items };
+  if (r.kind === "listing" || r.kind === "watch") {
+    const l = registerCompanyKey(db).prepare(openMatch).get(pid, data.subject) as Open | undefined;
+    if (!l) return null;
+    const watch = r.kind === "watch" && watchAllowed(p, l, l.score);
+    // A watch email whose company is no longer watched still goes out as the instant email it replaced.
+    const listed = alertAllowed(p, l, l.score) && (r.kind === "listing" ? !watchSent(db, pid, l.id) : p.frequency === "instant");
+    if (!watch && !listed) return null;
+    return { ...base, primary: watch, subject: watch ? "New at " + l.company + ": " + l.title : "New posting: " + l.title + " at " + l.company,
+      entries: [{ id: l.id, score: l.score, items: listingItem(db, l, skills) }] };
+  }
+  const summary = !!data.summary && reportFrequency(p) === "weekly";
+  const found = emailable(db, pid, data.listings ?? [], p);
+  const lead = summary ? summaryItems(db, pid, now, p) : [];
+  if (!found.length && !lead.length) return null;
+  return { ...base, primary: summary, subject: summary ? "Your weekly Shortlist summary" : "New postings that match you", lead,
+    entries: found.map(l => ({ id: l.id, score: l.score, items: listingItem(db, l, skills) })),
+    limit: r.kind === "digest" ? alertSettings(p).maxItems : Infinity };
+}
+
+/**
+ * One email from the sections of one or more profiles. A listing several profiles match appears once, under the
+ * profile it scores highest for (the earlier profile on a tie), noting the others. With two or more profiles left
+ * holding items, each part gets a heading with the profile name; a single part reads exactly as its own email would.
+ */
+function compose(sections: Section[]): Notice | null {
+  const byProfile = new Map<string, Section>();
+  for (const s of sections) {
+    const merged = byProfile.get(s.pid);
+    if (!merged) { byProfile.set(s.pid, { ...s }); continue; }
+    // A watch and an instant email for the same listing and profile.
+    const known = new Set(merged.entries.map(e => e.id));
+    byProfile.set(s.pid, { ...merged, primary: merged.primary || s.primary, subject: merged.primary || !s.primary ? merged.subject : s.subject,
+      lead: [...merged.lead, ...s.lead], entries: [...merged.entries, ...s.entries.filter(e => !known.has(e.id))] });
+  }
+  const profiles = [...byProfile.values()];
+  const owner = new Map<string, { section: Section; score: number }>();
+  for (const s of profiles) for (const e of s.entries) {
+    const current = owner.get(e.id);
+    if (!current || e.score > current.score) owner.set(e.id, { section: s, score: e.score });
+  }
+  const parts = profiles.flatMap(s => {
+    const own = s.entries.filter(e => owner.get(e.id)!.section === s).map(e => {
+      const others = profiles.flatMap(o => o === s ? [] : o.entries.filter(x => x.id === e.id).map(x => o.name + " " + x.score + "%"));
+      return others.length ? { ...e, items: e.items.map(item => ({ ...item, label: item.label + " · also matches " + others.join(", ") })) } : e;
+    });
+    const shown = own.slice(0, s.limit);
+    const items: Item[] = [...s.lead, ...shown.flatMap(e => e.items)];
+    if (own.length > shown.length) items.push({ label: "And " + (own.length - shown.length) + " more on the Jobs page in Shortlist" });
+    return items.length ? [{ name: s.name, items }] : [];
+  });
+  if (!parts.length) return null;
+  return { subject: (profiles.find(s => s.primary) ?? profiles[0]!).subject,
+    items: parts.length === 1 ? parts[0]!.items : parts.flatMap(part => [{ label: part.name, heading: true }, ...part.items]) };
+}
+
+/** Kinds a combined email merges, and the payload field naming the slot they share. */
+const combinable: Record<string, { kinds: string[]; slot: "occurrence" | "subject" }> = {
+  digest: { kinds: ["digest"], slot: "occurrence" }, top: { kinds: ["top"], slot: "occurrence" },
+  summary: { kinds: ["summary"], slot: "occurrence" }, report: { kinds: ["report"], slot: "occurrence" },
+  listing: { kinds: ["listing", "watch"], slot: "subject" }, watch: { kinds: ["listing", "watch"], slot: "subject" },
+};
+
+/** Profiles share emails when they send to the same address on the same schedule: time zone, frequency and quiet hours. */
+const groupKey = (p: Prefs) => p.email && JSON.stringify([p.email.trim().toLowerCase(), p.timezone, p.frequency, p.quietHours ? [p.quietHours.start, p.quietHours.end] : null]);
+
+/** The profiles whose emails combine with this one's, oldest first; just the profile when combining is off. */
+function members(db: DB, holder: ProfileRow) {
+  const setting = db.prepare("SELECT combine_emails AS enabled FROM workspace WHERE singleton=1").get() as { enabled: number } | undefined;
+  const key = groupKey(prefs(holder));
+  if (setting?.enabled === 0 || !key) return [holder];
+  return (db.prepare("SELECT * FROM profiles ORDER BY created_at,id").all() as ProfileRow[])
+    .filter(row => row.id === holder.id || groupKey(prefs(row)) === key);
+}
+
+/**
+ * The deliveries sent together with `row`, worked out at send time so profile edits since queueing count: pending rows of
+ * the same slot for the profiles in its group, ordered by profile age. The first is sent; the rest are folded into it.
+ * A profile's own watch and instant emails for one listing are always sent together, as the watch email.
+ */
+function batch(db: DB, row: Row, holder: ProfileRow, now: string) {
+  const spec = combinable[row.kind];
+  if (!spec) return [{ row, holder }];
+  const group = members(db, holder), order = new Map(group.map((g, i) => [g.id, i]));
+  const rows = db.prepare(`SELECT d.* FROM deliveries d JOIN profiles p ON p.id=d.profile_id WHERE ${pending}
+    AND d.profile_id IN (SELECT value FROM json_each(?)) AND d.kind IN (SELECT value FROM json_each(?)) AND json_extract(d.payload,?)=?
+    AND (d.kind<>'listing' OR json_extract(p.settings,'$.preferences.frequency')='instant')`)
+    .all(now, JSON.stringify(group.map(g => g.id)), JSON.stringify(spec.kinds), "$." + spec.slot, (JSON.parse(row.payload) as Payload)[spec.slot]) as Row[];
+  if (!rows.some(r => r.id === row.id)) rows.push(row);
+  return rows.sort((a, b) => order.get(a.profile_id)! - order.get(b.profile_id)! || b.kind.localeCompare(a.kind) || a.id.localeCompare(b.id))
+    .map(r => ({ row: r, holder: group[order.get(r.profile_id)!]! }));
+}
+
+function notice(db: DB, rows: ReturnType<typeof batch>, now: string): Notice | null {
+  const [first] = rows;
+  if (!first) return null;
+  if (!combinable[first.row.kind]) return reminder(db, first.row, prefs(first.holder), now);
+  return compose(rows.flatMap(({ row, holder }) => section(db, row, holder, now) ?? []));
 }
 
 type Outcome = z.infer<typeof MailTestOutcome>;
@@ -280,19 +441,22 @@ function claim(db: DB, owner: string, now: string) {
       ORDER BY due_at,d.id LIMIT 1`).get(now, now) as Row | undefined;
     if (!row) return;
     const holder = profile(db, row.profile_id)!, p = prefs(holder);
-    const content = p.email && notice(db, row, p, now, skilled(holder));
+    const rows = p.email ? batch(db, row, holder, now) : [{ row, holder }];
+    const each = (sql: string, ...values: unknown[]) => { const statement = db.prepare(sql); for (const r of rows) statement.run(...values, r.row.id); };
+    const content = p.email && notice(db, rows, now);
     if (!content || !p.email) {
-      db.prepare("UPDATE deliveries SET sent_at=?,last_error='No longer eligible',claimed_by=NULL,claimed_until=NULL WHERE id=?").run(now, row.id);
+      each("UPDATE deliveries SET sent_at=?,last_error='No longer eligible',claimed_by=NULL,claimed_until=NULL WHERE id=?", now);
       return { skipped: true } as const;
     }
+    // Profiles in a group share quiet hours, so the first one's apply to all.
     const allowed = nextPermitted(Date.parse(now), p);
     if (allowed !== now) {
-      db.prepare("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL WHERE id=?").run(allowed, row.id);
+      each("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL WHERE id=?", allowed);
       return { skipped: true } as const;
     }
-    db.prepare("UPDATE deliveries SET claimed_by=?,claimed_until=?,attempts=attempts+1 WHERE id=?")
-      .run(owner, new Date(Date.parse(now) + LEASE_MS).toISOString(), row.id);
-    return { skipped: false, row, recipient: p.email, content } as const;
+    each("UPDATE deliveries SET claimed_by=?,claimed_until=?,attempts=attempts+1 WHERE id=?", owner, new Date(Date.parse(now) + LEASE_MS).toISOString());
+    const lead = rows[0]!;
+    return { skipped: false, row: lead.row, rows: rows.map(r => r.row), recipient: prefs(lead.holder).email ?? p.email, content } as const;
   }).immediate();
 }
 
@@ -318,12 +482,13 @@ export async function tick(db: DB, owner: string, clock = () => new Date(),
     if (work.skipped) continue;
     try {
       await send(work.recipient, work.row.dedupe_key, work.content);
-      db.prepare("UPDATE deliveries SET sent_at=?,claimed_by=NULL,claimed_until=NULL,last_error=NULL WHERE id=? AND claimed_by=?")
-        .run(clock().toISOString(), work.row.id, owner);
+      const sent = db.prepare("UPDATE deliveries SET sent_at=?,claimed_by=NULL,claimed_until=NULL,last_error=? WHERE id=? AND claimed_by=?");
+      const at = clock().toISOString();
+      db.transaction(() => { for (const r of work.rows) sent.run(at, r.id === work.row.id ? null : "Combined with " + work.row.profile_id, r.id, owner); })();
     } catch {
-      const retry = clock().getTime() + Math.min(360, 2 ** Math.min(10, work.row.attempts)) * 60_000;
-      db.prepare("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL,last_error='Mail delivery failed' WHERE id=? AND claimed_by=?")
-        .run(new Date(retry).toISOString(), work.row.id, owner);
+      const retry = new Date(clock().getTime() + Math.min(360, 2 ** Math.min(10, work.row.attempts)) * 60_000).toISOString();
+      const failed = db.prepare("UPDATE deliveries SET due_at=?,claimed_by=NULL,claimed_until=NULL,last_error='Mail delivery failed' WHERE id=? AND claimed_by=?");
+      db.transaction(() => { for (const r of work.rows) failed.run(retry, r.id, owner); })();
     }
   }
   return true;

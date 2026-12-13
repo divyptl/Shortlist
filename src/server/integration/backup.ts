@@ -7,10 +7,14 @@ import { canonicalKey } from "../../sources";
 import { getWorkspace, listProfiles, listSources, selectProfile, sourceKey } from "../data/profiles";
 import { unpackListing } from "../data/listings";
 import { rebuildProfileMatches } from "../data/matching";
+import { companyKey } from "../../shared/company-key";
 
-export type Portable = z.infer<typeof Backup>;
+export type BackupData = z.infer<typeof Backup>;
+type Later = "contacts" | "templates" | "hiddenListings" | "hiddenCompanies";
+/** A backup as merged. Collections added after format 1 may be absent, as in a CSV import; absent means none. */
+export type Portable = Omit<BackupData, Later> & Partial<Pick<BackupData, Later>>;
 export type Preview = z.infer<typeof ImportPreview>;
-export function snapshot(): Portable {
+export function snapshot(): BackupData {
   const db = orm();
   return {
     formatVersion: 1, ...getWorkspace(), profiles: listProfiles(),
@@ -19,6 +23,11 @@ export function snapshot(): Portable {
     applications: db.select().from(t.applications).all(),
     transitions: db.select().from(t.transitions).orderBy(t.transitions.at).all(),
     events: db.select().from(t.events).all(), origins: db.select().from(t.origins).all(),
+    contacts: db.select({ id: t.contacts.id, name: t.contacts.name, company: t.contacts.company, position: t.contacts.position, url: t.contacts.url,
+      email: t.contacts.email, connectedOn: t.contacts.connectedOn, source: t.contacts.source, createdAt: t.contacts.createdAt })
+      .from(t.contacts).orderBy(t.contacts.createdAt, t.contacts.id).all(),
+    templates: db.select().from(t.messageTemplates).orderBy(t.messageTemplates.createdAt, t.messageTemplates.id).all(),
+    hiddenListings: db.select().from(t.hiddenListings).all(), hiddenCompanies: db.select().from(t.hiddenCompanies).all(),
   };
 }
 
@@ -70,6 +79,21 @@ export function mergeBackup(incoming: Portable, report: Preview, apply: boolean)
       merge("applications", incoming.applications, current.applications, id, row => db.insert(t.applications).values(row).run());
       merge("transitions", incoming.transitions, current.transitions, id, row => db.insert(t.transitions).values(row).run());
       merge("events", incoming.events, current.events, id, row => db.insert(t.events).values(row).run());
+      // The same person already in the address book under another id is kept as it is, as a repeated LinkedIn import would.
+      const people = new Map(current.contacts.map(c => [JSON.stringify([c.name, companyKey(c.company)]), c.id]));
+      const contacts = (incoming.contacts ?? []).filter(c => {
+        const known = people.get(JSON.stringify([c.name, companyKey(c.company)]));
+        if (known === undefined || known === c.id) return true;
+        report.unchanged++;
+        return false;
+      });
+      merge("contacts", contacts, current.contacts, id, row => db.insert(t.contacts).values({ ...row, companyKey: companyKey(row.company) }).run());
+      merge("templates", incoming.templates ?? [], current.templates, id, row => db.insert(t.messageTemplates).values(row).run());
+      merge("hiddenListings", incoming.hiddenListings ?? [], current.hiddenListings, r => JSON.stringify([r.profileId, r.listingId]),
+        row => db.insert(t.hiddenListings).values(row).run());
+      // Keys are recomputed so a backup from a release with other key rules still hides the same companies.
+      merge("hiddenCompanies", (incoming.hiddenCompanies ?? []).map(r => ({ ...r, companyKey: companyKey(r.company) })), current.hiddenCompanies,
+        r => JSON.stringify([r.profileId, r.companyKey]), row => db.insert(t.hiddenCompanies).values(row).run());
 
       const affected = new Set([...incoming.applications.map(r => r.id), ...incoming.transitions.map(r => r.applicationId)]);
       const history = getDb().prepare('SELECT "from", "to", at FROM transitions WHERE application_id = ? ORDER BY at, rowid');

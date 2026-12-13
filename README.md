@@ -127,10 +127,57 @@ Search shortcuts open other platforms in a new tab. The [summer internships](htt
 - Switch between search profiles using the sidebar. Use the board or sortable table, save filters in your browser, and open an application to record contacts, referrals, resume versions, compensation, events and stage history.
 - Press **Ctrl/Cmd+K** for commands, **N** to add an application and **/** to focus filters. A stage menu supports keyboard moves on the board.
 - **Jobs** is the home page. **Today** lists deadlines and interviews in the next 7 days, applications waiting on a follow-up, saved postings that closed, and new matches of 70% or more, each with a one-click action. A chip tracks your weekly goal.
-- **Message templates** on each application write a follow-up, referral ask or thank-you from the role, company and your contacts. They are short and casual by default, with a formal option. Edit, then copy or open in your mail app. **Mark followed up** restarts the reminder.
+- **Message templates** on each application write a follow-up, referral ask, thank-you or LinkedIn message from the role, company and your contacts (see [Message templates](#message-templates)). **Mark followed up** restarts the reminder.
 - **Duplicate guard:** adding the same company and role that you already track, in any profile, shows a warning first. The extension mentions it too.
 - **Closed postings:** when a Greenhouse, Lever or Ashby board stops listing a job, its applications show **Posting closed**. You get one email for saved roles that close, unless you turn that off in the profile's notification preferences.
-- The dashboard shows how many applications reached each stage, response rate, weekly submissions and progress toward a weekly application goal.
+- The dashboard shows how many applications reached each stage, response rate, weekly submissions and progress toward a weekly application goal, plus a **Monthly report** for this month or any of the 12 before it (see [Monthly report](#monthly-report)).
+
+### Apply, resume check and hiding jobs
+
+- **One-click apply:** **Apply** on a Jobs card opens the posting in a new tab and marks the job Applied, adding it to your applications or moving it from Saved. The follow-up reminder counts from that moment. **Undo** in the notice takes it back completely: a new application is removed, and a saved one returns to Saved with its original date, so the dashboard, the monthly report and the follow-up message never count the undone apply. Undo is refused if the application changed in the meantime.
+- **Resume check:** on each Jobs card and on the application page, compares the skills the posting names with your profile skills and resume. It lists what you meet, what is missing, keywords to mirror, and for each gap either a related skill you already have or a fill-in template for a resume line. Only add skills you can talk about in an interview. Without profile skills it asks you to add some; if your profile could not be loaded it says so and offers **Try again** instead of claiming you have no skills.
+- **Not interested and hidden companies:** **Not interested** hides one job, and **Hide <company>** (after a confirmation) hides every job from that company, matched by name so "Acme", "Acme Inc." and "ACME, LLC" count as one. Legal suffixes such as Inc, LLC, LLP, Ltd, GmbH, AG, SA, SE, NV, AB, Oy, SpA, SRL, SAS and Pty are ignored. Hidden jobs leave Jobs, Today, job emails, top matches and the email filter preview for that profile; applications you already track stay. Both have **Undo**, and **Settings → Hidden jobs and companies** lists hidden companies to show again.
+- **Watch companies:** **Watch** on a Jobs card, or **Watch companies** in **Resume & alerts** (one per line), emails you as soon as a watched company posts a job matching 50% or more that passes your title filters, whatever your email frequency, outside quiet hours. "Google" also covers "Google Cloud". If the job also passes your email filters, it still appears in your digest, and with instant emails the two arrive as one email. **Watched companies only** on Jobs narrows the list to them.
+
+### People you know (LinkedIn contacts)
+
+Shortlist cannot connect to your LinkedIn account. LinkedIn offers no API that lets a personal, self-hosted app read your connections or send messages, and signing in as you or scraping LinkedIn would break its terms and could get your account restricted. Instead, it uses the connections file LinkedIn lets every member download, and it never contacts LinkedIn.
+
+1. Open LinkedIn's [Get a copy of your data](https://www.linkedin.com/mypreferences/d/download-my-data) page (**Settings & Privacy → Data privacy**).
+2. Choose **Want something in particular?**, tick **Connections** only and select **Request archive**.
+3. LinkedIn emails you when it is ready, usually within an hour. Download and unzip it.
+4. In **Settings → People you know**, choose `Connections.csv`, check the preview (added, updated, skipped and any problem rows), then **Import**.
+
+Import again any time to refresh. People are matched by name and company, or by their LinkedIn profile link, so nobody is duplicated: someone who changed jobs moves to their new company. Details missing from a new export never blank ones you have. You can also **Add someone by hand**; hand-added people are kept when you **Remove imported LinkedIn contacts**. Emails are present only for connections who allow it. Exports requested from 20 December 2026 are reported to leave out companies, and Shortlist needs the company to match people to jobs, so request yours before then or add people by hand.
+
+Jobs cards then show "N people you know", and the application page lists them under **People you know**, with companies that extend the name (Google and Google Cloud) shown as possible matches. **Ask for a referral** opens the message composer for that person: an email when they have an address, otherwise a LinkedIn message with **Copy and open LinkedIn profile**. The file and contacts stay on your server; they are included in JSON backups.
+
+### Message templates
+
+Each application's **Message templates** write a follow-up, referral ask, thank-you, cold email to a recruiter, LinkedIn connection note or LinkedIn referral message from the job, the company and the person you pick, short and casual or formal. Edit the text, then copy it, open it in your mail app, or copy it and open the person's LinkedIn profile. LinkedIn messages show a character count against the 200-character connection note limit (300 with some Premium accounts).
+
+Write your own in **Settings → Message templates**, or duplicate a built-in to edit. Placeholders are filled from each job:
+
+| Placeholder | Filled with |
+| --- | --- |
+| `{firstName}`, `{fullName}` | The person's first or full name |
+| `{company}`, `{role}` | The company and job title |
+| `{appliedAgo}` | When you applied, such as "9 days ago" |
+| `{matchedSkills}` | Your skills the job asks for |
+| `{jobUrl}` | Link to the posting |
+| `{myName}`, `{signature}` | Your name, from **Sign as** in the composer |
+
+A missing value drops its parenthetical or trailing clause. Add a fallback after a bar, such as `{firstName|there}`. The editor previews the template with sample details. Your templates appear under **Template** in every application's messages.
+
+### Monthly report
+
+The dashboard's **Monthly report** shows one month in your time zone: applications sent, responses and response rate, interviews, offers, the typical wait for a response, where those applications are now, which sources brought them (with strong matches of 70% or more found per source) and your top companies. By default you also get it by email on the 1st of each month from 9:00 your time, covering the month before. It replaces the weekly summary email for every profile, including existing ones.
+
+To go back to the weekly summary, open **Resume & alerts** and set **Activity report** to **Weekly summary** (every Monday: last week's applications and responses and the week's interviews and deadlines), or **Off** for no report emails. The dashboard report is always available.
+
+### Combined emails
+
+When two or more profiles send to the same address (ignoring case and surrounding spaces) with the same time zone, frequency and quiet hours, Shortlist sends one email instead of one per profile: digests, instant job emails, watched-company emails, top matches and reports. Each profile gets its own heading, and a job several profiles match appears once, under the profile it scores best for, noting the others ("also matches Interns 80%"). Turn this off with **Send one email for profiles that share an address** in **Settings → Notifications**; profiles then get separate emails as before. Reminders about one application (events, follow-ups, closed postings) are never combined.
 
 ## Email, calendar and access
 
@@ -157,7 +204,7 @@ Set the alert email and frequency in **Resume & alerts** (time zone and quiet ho
 - **Minimum match:** 50 to 100%, 70% by default.
 - **Most jobs per digest:** 5 to 100, 25 by default. A daily or weekly digest lists the best matches first, then the newest, and ends with "And N more on the Jobs page in Shortlist" when there were more.
 
-The filters apply to instant job emails, digests and daily top matches, and are checked again when an email is sent, so a change also affects emails already waiting. Reminder, follow-up, closed-posting and weekly summary emails are not filtered, and neither are the Jobs list or Today. A preview under the filters shows how many of the last 7 days' jobs (matching 50% or more) they would have emailed. Lowering the minimum does not email jobs that were found before the change. A job email reads "you have 2 of 5 listed skills", or "add skills to compare against 5 listed" when your profile has no skills or resume; Jobs and the application page say the same. A job two or more levels above every experience level you chose (Staff or Principal for a student) scores at most 49%, so it is never emailed at the default minimum. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and weekly summaries. While mail is not configured these reminders wait in the queue without using retry attempts, and they send once mail is configured if they are still relevant. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
+The filters apply to instant job emails, digests and daily top matches, and are checked again when an email is sent, so a change also affects emails already waiting. Reminder, follow-up, closed-posting, monthly report and weekly summary emails are not filtered, and neither are the Jobs list or Today. A preview under the filters shows how many of the last 7 days' jobs (matching 50% or more) they would have emailed. Lowering the minimum does not email jobs that were found before the change. A job email reads "you have 2 of 5 listed skills", or "add skills to compare against 5 listed" when your profile has no skills or resume; Jobs and the application page say the same. A job two or more levels above every experience level you chose (Staff or Principal for a student) scores at most 49%, so it is never emailed at the default minimum. The running server schedules matching-listing alerts, deadline and follow-up reminders, interview and assessment reminders, and monthly reports or weekly summaries. While mail is not configured these reminders wait in the queue without using retry attempts, and they send once mail is configured if they are still relevant. Configured providers receive discovery requests and the chosen mail service receives messages. The app serves fonts locally and runs with telemetry disabled in the supplied launch configuration.
 
 Create a calendar URL in Settings and subscribe from a calendar client that can reach the server. The URL grants read access to events across profiles. Rotating it revokes the previous subscription. Google Calendar cannot subscribe to a localhost URL, because Google's servers fetch the feed and cannot reach your computer. Use a desktop calendar app such as Apple Calendar, Outlook or Thunderbird on the same computer, or serve Shortlist over a reachable HTTPS address.
 
