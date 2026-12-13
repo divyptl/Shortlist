@@ -7,7 +7,7 @@ import { createApplication } from "../data/applications";
 import { handleImport, handleExport } from "./portability";
 import { authorize, session } from "./auth";
 import { syncSource } from "./sync";
-import { discoveryDefaults, enableDiscoveryDefaults } from "./discovery";
+import { adzunaSetup, discoveryDefaults, enableDiscoveryDefaults } from "./discovery";
 import phase4Backup from "./fixtures/phase4-backup.json";
 
 const state = globalThis as typeof globalThis & { shortlistDatabase?: ReturnType<typeof openDb> };
@@ -132,14 +132,14 @@ it("authenticates same-origin writes and invalidates the signed cookie on logout
 describe("discovery defaults", () => {
   const base = { preferences: defaultPreferences("UTC"), opportunities: ["internship" as const], roles: [], keywords: [], locations: [],
     companies: [], experience: [], minimumPay: null, remoteOnly: false };
-  const boards = new Set(["greenhouse", "lever", "ashby"]);
+  const boards = new Set(["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "recruitee"]);
   const providers = (result: ReturnType<typeof enableDiscoveryDefaults>) => result.sources.map(source => source.config.provider).filter(p => !boards.has(p)).sort();
   it("enables Remotive and Arbeitnow, and explains how to add Adzuna", () => {
     const p = saveProfile({ ...base, name: "Berlin", countries: ["DE"] });
     const result = enableDiscoveryDefaults(p.id, {});
     expect(providers(result)).toEqual(["arbeitnow", "remotive"]);
     expect(result.sources.every(source => source.enabled && source.lastAttemptAt === null)).toBe(true);
-    expect(result.skipped).toEqual([{ provider: "adzuna", reason: "Set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env and restart to add Adzuna." }]);
+    expect(result.skipped).toEqual([{ provider: "adzuna", reason: adzunaSetup }]);
     expect(providers(enableDiscoveryDefaults(p.id, {}))).toEqual(["arbeitnow", "remotive"]);
     // Internship starter boards in Europe come along, and repeating the call reuses them.
     const companyBoards = result.sources.filter(source => boards.has(source.config.provider));

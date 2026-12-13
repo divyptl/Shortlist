@@ -5,6 +5,14 @@ it("recognizes platform hostnames and excludes lookalikes",()=>{
  expect(foundOn("https://simplify.jobs.example.org/test")).toBeNull();
  expect(foundOn("https://app.joinhandshake.com/stu/jobs/123")).toBe("Handshake");
 });
+it("names the company board system a job page is hosted on without offering it as a search shortcut",()=>{
+ expect(foundOn("https://jobs.smartrecruiters.com/Freshworks/7440-engineer")).toBe("SmartRecruiters");
+ expect(foundOn("https://apply.workable.com/acme/j/ABC123/")).toBe("Workable");
+ expect(foundOn("https://bunq.recruitee.com/o/engineer")).toBe("Recruitee");
+ expect(foundOn("https://job-boards.greenhouse.io/stripe/jobs/1")).toBe("Greenhouse");
+ expect(foundOn("https://recruitee.com.evil.example/o/x")).toBeNull();
+ expect(platforms.map(p=>p.name)).not.toContain("Workable");
+});
 it("encodes supported query fields and leaves unsupported searches alone",()=>{
  const builtIn=platforms.find(p=>p.name==="Built In")!;
  expect(new URL(searchLink(builtIn,"C++ developer","IN")).searchParams.get("search")).toBe("C++ developer");

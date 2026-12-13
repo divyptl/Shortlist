@@ -48,6 +48,16 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 1. Create the calendar URL and open it in a desktop calendar app on this computer. Google Calendar cannot subscribe to a localhost URL. Rotate the URL; the old one returns 404.
 2. Export JSON and CSV. Preview the JSON; it reports zero additions. Preview the CSV and inspect its fields.
 
+## Optional · Automation, new boards and alerts
+
+1. In **Settings → Automation**, the toggle is on for a new workspace. Remove a starter board in Job sources, select **Run now**, and confirm it is not added back. Pause another; it stays paused. On a workspace upgraded from an earlier release that already had sources, the toggle starts off.
+2. Without Adzuna or USAJOBS keys, the panel names the missing variables and the `docker compose up -d --force-recreate` step. With an Adzuna key and an India profile, **Run now** adds one Adzuna search: the first role, in India. With `ADZUNA_SEARCHES=3` it adds one per role for the first three roles. After a sync, the source's next check is 12 hours later.
+3. In **Add many boards**, preview `smartrecruiters:Freshworks`, `workable:huggingface` and `recruitee:bunq`, add them and sync. Jobs from each show the proper company name (Freshworks, Hugging Face, bunq), not a lowercase ID.
+4. Follow README "Set up job-alert emails in Gmail" with a test label. Forward a LinkedIn or amazon.jobs alert into it. With `ALERT_IMPORT_ENABLED=true`, Email alert import shows Configured and the Email alerts source imports the job links without marking the message read.
+5. Leave Jobs for more than 30 minutes, let a sync add listings, and return. The summary shows "N new since your last visit" counted under the current filters, even when the new listings score too low for the first page. **Show only new** lists them all.
+6. Turn on **Email my top matches every day** with mail configured. One "Your top matches today" email arrives after 9:00 local time. Stop mail for two days, then fix it: only the current day's email is sent.
+7. At 390 px wide, the Jobs filters fold behind one **Filters** button showing the active count.
+
 ## 17–20 min · Data safety, access and restart
 
 1. Docker: run `docker compose down`, then `docker compose up -d`. All profiles, sources, applications and history remain. Do not use `-v`.

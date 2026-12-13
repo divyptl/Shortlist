@@ -26,11 +26,13 @@ Object.assign(process.env,{DATA_DIR:dir,TRACKER_PASSWORD:"",NEXT_TELEMETRY_DISAB
   MAIL_FROM:"tracker@example.test", SMTP_HOST:"127.0.0.1",SMTP_PORT:"38464",SMTP_SECURE:"true",SMTP_USER:"",SMTP_PASS:""});
 // Keep discovery offline and repeatable: public feeds answer with empty fixtures and other outbound hosts are refused.
 const feeds = { "remotive.com": { jobs: [] }, "www.arbeitnow.com": { data: [], links: { next: null } },
-  "boards-api.greenhouse.io": { jobs: [] }, "api.ashbyhq.com": { jobs: [] }, "api.lever.co": [] };
+  "boards-api.greenhouse.io": { jobs: [] }, "api.ashbyhq.com": { jobs: [] }, "api.lever.co": [],
+  "api.smartrecruiters.com": { content: [], totalFound: 0 }, "apply.workable.com": { jobs: [] } };
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
   if (Object.hasOwn(feeds, url.hostname)) return Promise.resolve(Response.json(feeds[url.hostname]));
+  if (url.hostname.endsWith(".recruitee.com")) return Promise.resolve(Response.json({ offers: [] }));
   if (!["127.0.0.1", "localhost"].includes(url.hostname)) return Promise.reject(new TypeError("Browser tests do not contact " + url.hostname));
   return realFetch(input, init);
 };

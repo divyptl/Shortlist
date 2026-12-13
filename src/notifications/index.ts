@@ -93,6 +93,9 @@ function plan(db: DB, row: ProfileRow, now: string) {
     }
   }
   if (summaryDue && !hasSummary(db, row.id, weeklySlot)) queue(db, row.id, "summary", { subject: "weekly", occurrence: weeklySlot, summary: true }, now);
+  // A ranked list separate from the digest, which only carries new matches of 70% or more.
+  const topSlot = digestDate(now, p.timezone, false);
+  if (p.dailyTopMatches && beforeSlot(row.created_at, topSlot, p.timezone)) queue(db, row.id, "top", { subject: "top", occurrence: topSlot }, now);
 }
 
 function hasSummary(db: DB, id: string, slot: string) {
@@ -100,20 +103,42 @@ function hasSummary(db: DB, id: string, slot: string) {
     AND json_extract(payload,'$.summary')=1 AND json_extract(payload,'$.occurrence')=? LIMIT 1`).get(id, slot);
 }
 
-function listingItem(db: DB, pid: string, lid: string) {
-  const l = db.prepare(`SELECT l.title,l.company,l.location,l.url,m.score,m.fit FROM listings l JOIN matches m ON m.listing_id=l.id
-    WHERE m.profile_id=? AND l.id=? AND m.score>=70 AND l.closed_at IS NULL`).get(pid, lid) as
-    { title: string; company: string; location: string | null; url: string | null; score: number; fit: string } | undefined;
-  if (!l) return;
+type Listed = { title: string; company: string; location: string | null; url: string | null; score: number; fit: string };
+function listingLabel(l: Listed) {
   const fit = JSON.parse(l.fit) as { met: string[]; total: number };
   const skills = fit.total ? " · you have " + fit.met.length + " of " + fit.total + " listed skills" : "";
+  return l.title + " at " + l.company + (l.location ? " · " + l.location : "") + " · " + l.score + "% match" + skills;
+}
+
+function listingItem(db: DB, pid: string, lid: string) {
+  const l = db.prepare(`SELECT l.title,l.company,l.location,l.url,m.score,m.fit FROM listings l JOIN matches m ON m.listing_id=l.id
+    WHERE m.profile_id=? AND l.id=? AND m.score>=70 AND l.closed_at IS NULL`).get(pid, lid) as Listed | undefined;
+  if (!l) return;
   const origins = db.prepare(`SELECT DISTINCT json_extract(s.config,'$.provider') AS provider, o.url
     FROM origins o JOIN sources s ON s.id=o.source_id WHERE o.listing_id=? ORDER BY provider, o.url`)
     .all(lid) as { provider: string; url: string }[];
-  const label = l.title + " at " + l.company + (l.location ? " · " + l.location : "") + " · " + l.score + "% match" + skills;
+  const label = listingLabel(l);
   return origins.length ? origins.map(origin => ({
     label: label + " via " + origin.provider[0]!.toUpperCase() + origin.provider.slice(1), url: origin.url,
   })) : [{ label, url: l.url }];
+}
+
+/**
+ * Up to ten open, untracked listings of 50% or more first seen this week. Listings already sent in an
+ * earlier top-matches email sort after unsent ones, so repeats only fill the list. The chosen ids are
+ * written to the delivery so later emails can tell what was sent.
+ */
+function topItems(db: DB, r: Row, now: string) {
+  const ms = Date.parse(now), week = new Date(ms - 7 * DAY).toISOString(), day = new Date(ms - DAY).toISOString();
+  const rows = db.prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
+    coalesce(l.url,(SELECT o.url FROM origins o WHERE o.listing_id=l.id ORDER BY o.url LIMIT 1)) AS url
+    FROM matches m JOIN listings l ON l.id=m.listing_id WHERE m.profile_id=? AND m.score>=50 AND l.closed_at IS NULL AND l.first_seen_at>?
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.profile_id=m.profile_id AND a.listing_id=l.id)
+    ORDER BY l.id IN (SELECT j.value FROM deliveries d, json_each(d.payload,'$.listings') j WHERE d.profile_id=m.profile_id
+      AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND d.last_error IS NULL), m.score DESC, m.sort_at DESC, l.id LIMIT 10`)
+    .all(r.profile_id, week, r.id) as (Listed & { id: string; seen: string })[];
+  db.prepare("UPDATE deliveries SET payload=json_set(payload,'$.listings',json(?)) WHERE id=?").run(JSON.stringify(rows.map(l => l.id)), r.id);
+  return rows.map(l => ({ label: (l.seen > day ? "New · " : "") + listingLabel(l), url: l.url }));
 }
 
 function summaryItems(db: DB, pid: string, now: string, p: Prefs) {
@@ -149,6 +174,11 @@ function notice(db: DB, r: Row, p: Prefs, now: string): Notice | null {
     if (!app || app.closed_at !== data.occurrence || p.notifyClosed === false) return null;
     return { subject: "A saved posting closed", items: [{ label: app.title + " at " + app.company
       + " is no longer listed on its job board. Check the company site, or mark it Withdrawn in Shortlist.", url: app.url }] };
+  }
+  if (r.kind === "top") {
+    // Only today's slot is sent, so days queued while mail was down do not arrive as a burst.
+    const items = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topItems(db, r, now) : [];
+    return items.length ? { subject: "Your top matches today", items } : null;
   }
   const ids = r.kind === "listing" ? [data.subject] : data.listings ?? [];
   const items: Notice["items"] = [];

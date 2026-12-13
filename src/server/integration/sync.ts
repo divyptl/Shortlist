@@ -6,12 +6,13 @@ import { getDb, orm } from "../../db/client";
 import { listings, matches, origins, sources } from "../../db/schema";
 import { alertImportStatus, enqueueListingMatch, mailboxReader } from "../../notifications";
 import { listProfiles } from "../data/profiles";
-import { canonicalKey, getAdapter, scoreListing } from "../../sources";
+import { canonicalKey, getAdapter, scoreListing, truncated } from "../../sources";
 import { failure, rateLimited } from "./http";
 
 type Config = z.infer<typeof SourceConfig>;
 const minute = 60000;
-const interval = (config: Config) => (["lever", "ashby", "greenhouse"].includes(config.provider) ? 60 : 360) * minute;
+/** Company boards poll hourly; feeds and searches every six hours; Adzuna, whose free key has small call limits, every twelve. */
+export const interval = (config: Config) => (COMPLETE_BOARDS.has(config.provider) ? 60 : config.provider === "adzuna" ? 720 : 360) * minute;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
@@ -20,12 +21,14 @@ const iso = (ms: number) => new Date(ms).toISOString();
  */
 function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: string, alert: boolean) {
   const db = orm();
-  const { externalId, ...content } = candidate;
-  const key = canonicalKey(content);
+  const { externalId, ...fetched } = candidate;
+  const key = canonicalKey(fetched);
   const origin = db.select().from(origins).where(and(eq(origins.sourceId, sourceId), eq(origins.externalId, externalId))).get();
   const existing = origin
     ? db.select().from(listings).where(eq(listings.id, origin.listingId)).get()
     : db.select().from(listings).where(eq(listings.canonicalKey, key)).get();
+  // A source that fetches descriptions for only some postings (SmartRecruiters) leaves the rest empty; keep what was stored.
+  const content = existing?.description && !fetched.description ? { ...fetched, description: existing.description, requirements: existing.requirements } : fetched;
   const id = existing?.id ?? randomUUID();
   const firstSeenAt = existing?.firstSeenAt ?? seenAt;
   if (existing) {
@@ -63,16 +66,15 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch): Pro
   const credentials = sourceCredentials(config);
   const alerts = config.provider === "email-alerts" && alertImportStatus().ready ? mailboxReader() : undefined;
   let processed = 0;
+  const signal = AbortSignal.timeout(4 * minute);
   try {
-    for await (const candidate of getAdapter(config.provider).fetch(config, {
-      fetch: fetcher, signal: AbortSignal.timeout(4 * minute), credentials, readMailbox: alerts,
-    })) {
+    for await (const candidate of getAdapter(config.provider).fetch(config, { fetch: fetcher, signal, credentials, readMailbox: alerts })) {
       db.transaction(() => ingest(id, Candidate.parse(candidate), iso(started), claim.lastSuccessAt !== null)).immediate();
       processed++;
     }
     orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null })
       .where(eq(sources.id, id)).run();
-    const closed = COMPLETE_BOARDS.has(config.provider) ? closeMissing(id, iso(Date.now())) : 0;
+    const closed = COMPLETE_BOARDS.has(config.provider) && !truncated(signal) ? closeMissing(id, iso(Date.now())) : 0;
     return Response.json({ data: { processed, closed } });
   } catch (error) {
     const failures = claim.consecutiveFailures + 1;
@@ -95,8 +97,8 @@ function sourceCredentials(config: Config) {
 }
 
 function missingSetup(config: Config, credentials: unknown, alerts: unknown): string | null {
-  if (config.provider === "adzuna" && !credentials) return "Configure Adzuna credentials to sync this source.";
-  if (config.provider === "usajobs" && !credentials) return "Set USAJOBS_EMAIL and USAJOBS_API_KEY in .env and restart to sync USAJOBS.";
+  if (config.provider === "adzuna" && !credentials) return "Adzuna credentials are missing. Set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env, then run docker compose up -d --force-recreate.";
+  if (config.provider === "usajobs" && !credentials) return "USAJOBS credentials are missing. Set USAJOBS_EMAIL and USAJOBS_API_KEY in .env, then run docker compose up -d --force-recreate.";
   if (config.provider === "email-alerts" && !alerts) {
     const status = alertImportStatus();
     return status.enabled ? `Email alert import needs ${status.missing.join(", ")} in .env.` : "Email alert import is off. Set ALERT_IMPORT_ENABLED=true in .env and restart.";
@@ -105,8 +107,11 @@ function missingSetup(config: Config, credentials: unknown, alerts: unknown): st
   return null;
 }
 
-/** Company boards return every open job in one response, so a job missing from a full sync is evidence it closed. */
-const COMPLETE_BOARDS = new Set(["greenhouse", "lever", "ashby"]);
+/**
+ * Company boards list every open job, so a job missing from a full sync is evidence it closed. A sync the adapter marks as
+ * truncated (it stopped at its page limit) is not full and closes nothing.
+ */
+const COMPLETE_BOARDS = new Set<string>(["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "recruitee"]);
 const completeList = [...COMPLETE_BOARDS].map(name => "'" + name + "'").join(",");
 
 /**

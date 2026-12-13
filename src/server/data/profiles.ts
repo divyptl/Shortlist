@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDb, orm } from "../../db/client";
-import { listings, origins, profiles, workspace, sources } from "../../db/schema";
+import { listings, origins, profiles, removedSources, workspace, sources } from "../../db/schema";
 import { ProfileInput, type Resume, type SourceConfig } from "../../contracts/types";
 import { DataError, required } from "./errors";
 import { rebuildProfileMatches } from "./matching";
@@ -14,6 +14,14 @@ function unpackProfile(row: typeof profiles.$inferSelect) {
 export const listProfiles = () => orm().select().from(profiles).orderBy(profiles.createdAt, profiles.id).all().map(unpackProfile);
 export const getProfile = (id: string) => unpackProfile(required(orm().select().from(profiles).where(eq(profiles.id, id)).get(), "Profile"));
 export const getWorkspace = () => required(orm().select({ activeProfileId: workspace.activeProfileId }).from(workspace).get(), "Workspace");
+// Kept apart from getWorkspace, which backups spread into their strict format.
+export const getWorkspaceSettings = () => required(orm().select({ activeProfileId: workspace.activeProfileId, autoSources: workspace.autoSources })
+  .from(workspace).get(), "Workspace");
+
+export function setAutoSources(autoSources: boolean) {
+  orm().update(workspace).set({ autoSources }).where(eq(workspace.singleton, 1)).run();
+  return getWorkspaceSettings();
+}
 
 export function selectProfile(id: string) {
   return getDb().transaction(() => {
@@ -65,7 +73,9 @@ export function sourceKey(config: z.infer<typeof SourceConfig>) {
   return JSON.stringify(config, Object.keys(config).sort());
 }
 
+/** Adding a source again, by hand or by restore, lets automation manage it again. */
 export function createSource(config: z.infer<typeof SourceConfig>) {
+  orm().delete(removedSources).where(eq(removedSources.configKey, sourceKey(config))).run();
   const row = orm().insert(sources).values({ configKey: sourceKey(config), config,
     id: randomUUID(), nextPollAt: new Date().toISOString() }).onConflictDoNothing().returning().get();
   if (!row) throw new DataError("conflict", "This source is already configured.");
@@ -89,11 +99,13 @@ export function setResume(id: string, resume: z.infer<typeof Resume> | null) {
 
 /**
  * Removes a source. Its attribution goes with it, and listings that no other source found and no
- * application tracks are deleted along with their matches. Tracked listings stay.
+ * application tracks are deleted along with their matches. Tracked listings stay. Its config is remembered so
+ * automation does not add it back.
  */
 export function deleteSource(id: string) {
   getDb().transaction(() => {
-    required(orm().select({ id: sources.id }).from(sources).where(eq(sources.id, id)).get(), "Source");
+    const { configKey } = required(orm().select({ configKey: sources.configKey }).from(sources).where(eq(sources.id, id)).get(), "Source");
+    orm().insert(removedSources).values({ configKey, removedAt: new Date().toISOString() }).onConflictDoNothing().run();
     const orphaned = sql`${listings.id} in (select o.listing_id from origins o where o.source_id = ${id})
       and not exists (select 1 from origins o2 where o2.listing_id = ${listings.id} and o2.source_id <> ${id})
       and not exists (select 1 from applications a where a.listing_id = ${listings.id})`;

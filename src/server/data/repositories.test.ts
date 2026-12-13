@@ -7,8 +7,8 @@ import { getDb } from "../../db/client";
 import { addEvent, applicationDetail, createApplication, editApplication, listApplications, moveApplication } from "./applications";
 import { createListing, listMatches, lookupListing } from "./listings";
 import { dashboard } from "./metrics";
-import { createSource, deleteSource, getProfile, getWorkspace, listSources, saveProfile, setResume } from "./profiles";
-import { listings, origins } from "../../db/schema";
+import { createSource, deleteSource, getProfile, getWorkspace, getWorkspaceSettings, listSources, saveProfile, setAutoSources, setResume } from "./profiles";
+import { listings, origins, removedSources } from "../../db/schema";
 import { orm } from "../../db/client";
 
 const dir = mkdtempSync(join(tmpdir(), "shortlist-data-"));
@@ -55,6 +55,9 @@ describe("workspace persistence", () => {
     const next = listMatches(first.id, page.nextCursor, 1);
     expect(next.nextCursor).toBeNull();
     expect(page.data[0]?.listing.id).not.toBe(next.data[0]?.listing.id);
+    const cutoff = [...page.data, ...next.data].map(row => row.listing.firstSeenAt).sort()[0]!;
+    expect(listMatches(first.id, null, 50, { firstSeenAfter: cutoff }).total).toBeLessThan(2);
+    expect(listMatches(first.id, null, 50, { firstSeenAfter: "2000-01-01T00:00:00.000Z" }).total).toBe(2);
   });
 
   it("uses distinct logged milestones and local Monday buckets", () => {
@@ -145,5 +148,22 @@ describe("workspace persistence", () => {
     expect(left).not.toContain(only.id);
     expect(left).toEqual(expect.arrayContaining([shared.id, tracked.id]));
     expect(() => deleteSource(source.id)).toThrow();
+  });
+});
+
+describe("source automation settings", () => {
+  it("toggles automation and remembers removed sources until they are added again", () => {
+    expect(getWorkspaceSettings().autoSources).toBe(true);
+    expect(Object.keys(getWorkspace())).toEqual(["activeProfileId"]);
+    expect(setAutoSources(false).autoSources).toBe(false);
+    expect(setAutoSources(true).autoSources).toBe(true);
+    const removed = () => orm().select().from(removedSources).all().map(row => row.configKey);
+    const source = createSource({ provider: "remoteok" });
+    deleteSource(source.id);
+    expect(removed()).toContain(JSON.stringify({ provider: "remoteok" }));
+    deleteSource(createSource({ provider: "remoteok" }).id);
+    expect(removed().filter(key => key.includes("remoteok"))).toHaveLength(1);
+    createSource({ provider: "remoteok" });
+    expect(removed()).not.toContain(JSON.stringify({ provider: "remoteok" }));
   });
 });

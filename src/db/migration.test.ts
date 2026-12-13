@@ -44,3 +44,32 @@ it("adds country defaults to existing workspace data", () => {
     expect(db.prepare("SELECT fit FROM matches").get()?.fit).toBe('{"met":[],"missing":[],"total":0}');
   } finally { db.close(); }
 });
+it("turns automation on for a new workspace and records removed sources once", () => {
+  const db = new DatabaseSync(":memory:");
+  const journal = JSON.parse(readFileSync(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8")) as { entries: Array<{ tag: string }> };
+  try {
+    for (const { tag } of journal.entries) {
+      if (tag === "0006_auto_sources") expect(db.prepare("SELECT singleton FROM workspace").all()).toHaveLength(1);
+      for (const step of readFileSync(new URL(`../../drizzle/${tag}.sql`, import.meta.url), "utf8").split("--> statement-breakpoint")) db.exec(step);
+    }
+    expect(db.prepare("SELECT auto_sources FROM workspace").get()?.auto_sources).toBe(1);
+    const remove = db.prepare("INSERT INTO removed_sources (config_key, removed_at) VALUES (?, ?)");
+    remove.run("greenhouse:acme:", "2027-01-01T00:00:00.000Z");
+    expect(() => remove.run("greenhouse:acme:", "2027-01-02T00:00:00.000Z")).toThrow(/UNIQUE|PRIMARY/);
+    expect(() => db.prepare("INSERT INTO removed_sources (config_key) VALUES ('x')").run()).toThrow(/NOT NULL/);
+  } finally { db.close(); }
+});
+it("leaves automation off for a workspace already in use, whose earlier removals were never recorded", () => {
+  const journal = JSON.parse(readFileSync(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8")) as { entries: Array<{ tag: string }> };
+  for (const seed of ["INSERT INTO profiles VALUES ('p', '{}', '2025-01-01')",
+    "INSERT INTO sources (id, config_key, config, next_poll_at) VALUES ('s', 'k', '{}', '2025-01-01')"]) {
+    const db = new DatabaseSync(":memory:");
+    try {
+      for (const { tag } of journal.entries) {
+        if (tag === "0006_auto_sources") db.exec(seed);
+        for (const step of readFileSync(new URL(`../../drizzle/${tag}.sql`, import.meta.url), "utf8").split("--> statement-breakpoint")) db.exec(step);
+      }
+      expect(db.prepare("SELECT auto_sources FROM workspace").get()?.auto_sources).toBe(0);
+    } finally { db.close(); }
+  }
+});

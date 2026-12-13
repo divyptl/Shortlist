@@ -4,7 +4,7 @@ import { z } from "zod";
 export const Stage = z.enum(["Saved", "Applied", "Online Assessment", "Interviewing", "Offer", "Accepted", "Rejected", "Ghosted", "Withdrawn"]);
 export const Opportunity = z.enum(["internship", "full-time", "part-time", "co-op", "research", "freelance"]);
 export const Experience = z.enum(["student", "entry", "mid", "senior", "lead"]);
-export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow", "remoteok", "usajobs", "email-alerts"]);
+export const Provider = z.enum(["greenhouse", "lever", "ashby", "remotive", "adzuna", "arbeitnow", "remoteok", "usajobs", "email-alerts", "smartrecruiters", "workable", "recruitee"]);
 export const Id = z.uuid();
 export const Instant = z.iso.datetime({ precision: 3 });
 const label = z.string().trim().min(1).max(240);
@@ -31,6 +31,8 @@ export const Preferences = z.strictObject({
   weeklyGoal: z.int().min(1).max(100).nullable().default(null),
   /** Email when a posting you saved but have not applied to stops appearing on its job boards. */
   notifyClosed: z.boolean().default(true),
+  /** Email the top new matches once a day at the digest time, even when frequency is instant or weekly. */
+  dailyTopMatches: z.boolean().default(false),
 });
 export const Country = z.string().regex(/^[A-Z]{2}$/).refine(code => countryCodes.includes(code), "Choose an ISO country code.");
 /** The hiring season a search targets, such as Summer 2027. Postings that name another season or year rank lower. */
@@ -46,7 +48,9 @@ export const ProfileInput = z.strictObject({
   resume: Resume.nullable().default(null),
 });
 export const Profile = ProfileInput.extend({ id: Id, createdAt: Instant });
-export const Workspace = z.strictObject({ activeProfileId: Id.nullable() });
+/** autoSources: keep recommended sources in step with the active profile without pressing Add recommended. */
+export const Workspace = z.strictObject({ activeProfileId: Id.nullable(), autoSources: z.boolean().default(true) });
+export const WorkspacePatch = z.strictObject({ autoSources: z.boolean() });
 const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/);
 export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("greenhouse"), slug }),
@@ -58,6 +62,10 @@ export const SourceConfig = z.discriminatedUnion("provider", [
   z.strictObject({ provider: z.literal("remoteok") }),
   z.strictObject({ provider: z.literal("usajobs"), query: label, location: label.nullable().default(null) }),
   z.strictObject({ provider: z.literal("email-alerts"), mailbox: label }),
+  z.strictObject({ provider: z.literal("smartrecruiters"), slug }),
+  z.strictObject({ provider: z.literal("workable"), slug }),
+  // Recruitee boards live on a subdomain, so the name must also be a valid DNS label.
+  z.strictObject({ provider: z.literal("recruitee"), slug: slug.regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/) }),
 ]);
 export const ListingInput = z.strictObject({
   title: label, company: label, location: label.nullable(), country: Country.nullable().default(null), remote: z.boolean().nullable(),
@@ -89,6 +97,8 @@ export const ListingFilters = z.strictObject({
   minScore: z.coerce.number().int().min(0).max(100).optional(),
   skills: z.enum(["most", "all"]).optional(),
   hideTracked: z.enum(["true", "false"]).transform(value => value === "true").optional(),
+  /** Only listings first seen after this instant (the Jobs page "new since your last visit"). */
+  firstSeenAfter: Instant.optional(),
 });
 const Origin = z.strictObject({ sourceId: Id, externalId: label, listingId: Id, url: WebUrl });
 export const ListingView = z.strictObject({

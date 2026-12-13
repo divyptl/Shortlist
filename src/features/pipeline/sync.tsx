@@ -132,7 +132,7 @@ export function DiscoverySources({ profileId, setup, adzunaConfigured, empty, on
         <span>{run?.current === sourceName(source) ? "Checking…" : results[source.id] ?? phaseText(source, now)}</span>
         {!run && sourcePhase(source, now) === "failed" && <Button size="sm" variant="quiet" aria-label={`Remove ${sourceName(source)}`} onClick={() => void remove(source)}><Trash2 aria-hidden="true"/>Remove</Button>}</li>)}
     </ul> : <p>No job sources yet. Add the recommended company boards to start.</p>)}
-    {!adzunaConfigured && !run && <p className="pl-hint">To add Adzuna, set <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code> in <code>.env</code> and restart Shortlist.</p>}
+    {!adzunaConfigured && !run && <p className="pl-hint">To add Adzuna, set <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code> in <code>.env</code>, then run <code>docker compose up -d --force-recreate</code> (or restart Shortlist).</p>}
     <div className="pl-sources-actions">
       {!run && <Button variant="primary" onClick={() => void addRecommended()}><Plus aria-hidden="true"/>Add recommended company boards</Button>}
       <Button disabled={!!run || !enabled.length} onClick={syncNow}><RefreshCw aria-hidden="true"/>{run ? "Checking…" : "Check now"}</Button>

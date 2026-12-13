@@ -20,6 +20,12 @@ export const platforms: Platform[] = [
   {name:"LinkedIn",domains:["linkedin.com"],search:"https://www.linkedin.com/jobs/search/"},
   {name:"Indeed India",domains:["in.indeed.com"],search:"https://in.indeed.com/"},
 ];
+// Company job board systems Shortlist syncs directly. They have no cross-company search, so they get no shortcut,
+// but a job page hosted on one still reports where it was found.
+const boardSystems:Array<{name:string;domains:string[]}> = [
+  {name:"Greenhouse",domains:["greenhouse.io"]},{name:"Lever",domains:["lever.co"]},{name:"Ashby",domains:["ashbyhq.com"]},
+  {name:"SmartRecruiters",domains:["smartrecruiters.com"]},{name:"Workable",domains:["workable.com"]},{name:"Recruitee",domains:["recruitee.com"]},
+];
 const slug=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
 export function foundOn(value:string|null) {
   if(!value) return null;
@@ -27,7 +33,7 @@ export function foundOn(value:string|null) {
     const url=new URL(value);
     if(!["https:","http:"].includes(url.protocol)) return null;
     const host=url.hostname.toLowerCase();
-    return platforms.find(p=>p.domains.some(d=>host===d || host.endsWith("."+d)))?.name ?? null;
+    return [...platforms,...boardSystems].find(p=>p.domains.some(d=>host===d || host.endsWith("."+d)))?.name ?? null;
   } catch {return null;}
 }
 export function searchLink(platform:Platform, role?:string, country?:string) {

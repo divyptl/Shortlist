@@ -109,6 +109,7 @@ function EditorForm({ profile, onSaved }: Props) {
         quietHours: start || end ? { start, end } : null,
         followUpDays: optionalNumber(text(data, 'followUpDays')), ghostAfterDays: optionalNumber(text(data, 'ghostAfterDays')),
         weeklyGoal: optionalNumber(text(data, 'weeklyGoal')), notifyClosed: data.has('notifyClosed'),
+        dailyTopMatches: data.has('dailyTopMatches'),
       },
     });
     if (!input.success) {
@@ -232,6 +233,8 @@ function EditorForm({ profile, onSaved }: Props) {
           <Field label="Weekly application goal" hint="Shown on Today and the dashboard. Leave blank for none."><input name="weeklyGoal" type="number" min="1" max="100" defaultValue={prefs.weeklyGoal ?? ''} /></Field>
         </div>
         <label><input type="checkbox" name="notifyClosed" defaultChecked={prefs.notifyClosed} /> Email me when a saved posting closes</label>
+        <label><input type="checkbox" name="dailyTopMatches" defaultChecked={prefs.dailyTopMatches} aria-describedby="daily-top-help" /> Email my top matches every day</label>
+        <span id="daily-top-help" className="ui-field-hint">Up to ten of this week&apos;s best open matches (50% or more) that you are not tracking yet, sent once a day from 9:00 your time, outside quiet hours. This is separate from the Daily frequency email, which only lists new matches of 70% or more.</span>
       </fieldset>
       {error && <p className={styles.error} role="alert">{error}</p>}
       <footer>

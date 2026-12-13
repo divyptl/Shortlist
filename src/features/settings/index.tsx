@@ -3,6 +3,7 @@
 import * as React from "react";
 import { SourceSettings } from "./sources";
 import { CaptureSettings } from "./capture";
+import { AutomationSettings } from "./automation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDownToLine, CalendarDays, Check, Copy, KeyRound, Plus, Upload } from "lucide-react";
@@ -26,6 +27,8 @@ export function Settings({ profile }: { profile: ProfileData }) {
   const [importPending, setImportPending] = React.useState(false);
   const [importMessage, setImportMessage] = React.useState("");
   const [logoutPending, setLogoutPending] = React.useState(false);
+  // Remounts the source list after automation adds sources.
+  const [sourcesVersion, setSourcesVersion] = React.useState(0);
 
   async function rotateCalendar() {
     setFeedPending(true); setFeedUrl(""); setNotice("");
@@ -67,7 +70,9 @@ export function Settings({ profile }: { profile: ProfileData }) {
         <Link className="settings-link" href="/onboarding"><Plus aria-hidden="true" /> New search profile</Link>
       </header>
 
-      <SourceSettings profile={currentProfile} notify={setNotice} />
+      <SourceSettings key={sourcesVersion} profile={currentProfile} notify={setNotice} />
+
+      <AutomationSettings profile={currentProfile} notify={setNotice} onSourcesAdded={() => setSourcesVersion(version => version + 1)} />
 
       <details className="settings-more">
         <summary>Browser extension, calendar, import and export, sign out</summary>

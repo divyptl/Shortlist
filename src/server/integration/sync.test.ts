@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openDb } from "../../db/client";
+import { defaultPreferences } from "../../shared/preferences";
+import { createSource, saveProfile } from "../data/profiles";
+import { interval, syncSource } from "./sync";
+
+const state = globalThis as typeof globalThis & { shortlistDatabase?: ReturnType<typeof openDb> };
+beforeEach(() => { state.shortlistDatabase = openDb(":memory:"); });
+afterEach(() => { state.shortlistDatabase?.close(); delete state.shortlistDatabase; });
+const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+const posting = (id: number) => ({ id: String(id), name: "Engineer " + id, company: { identifier: "Acme", name: "Acme" },
+  releasedDate: "2026-12-01T00:00:00.000Z", location: { fullLocation: "Pune, India", country: "in", remote: false } });
+
+/** A fake SmartRecruiters company: `total` postings, of which `listed` are returned, and descriptions for `described` ids. */
+function smartrecruiters(board: { listed: number[]; total: number; described: Set<string> }) {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input)); const id = url.pathname.match(/postings\/(\d+)$/)?.[1];
+    if (id) return json({ jobAd: { sections: { jobDescription: { text: board.described.has(id) ? "<p>Use Python and SQL.</p>" : "" } } } });
+    const offset = Number(url.searchParams.get("offset"));
+    return json({ offset, limit: 100, totalFound: board.total, content: board.listed.slice(offset, offset + 100).map(posting) });
+  });
+}
+async function sync(id: string, fetcher: typeof fetch) {
+  state.shortlistDatabase!.prepare("UPDATE sources SET next_poll_at='2000-01-01T00:00:00.000Z'").run();
+  const result = (await (await syncSource(id, fetcher)).json()).data;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  return result;
+}
+function setup() {
+  saveProfile({ name: "India", preferences: defaultPreferences("UTC"), opportunities: ["full-time"], roles: [], keywords: [], locations: [],
+    companies: [], experience: [], minimumPay: null, remoteOnly: false });
+  return createSource({ provider: "smartrecruiters", slug: "acme" });
+}
+
+it("closes a missing SmartRecruiters posting after a complete sync and polls the board hourly", async () => {
+  const src = setup(); const board = { listed: [1, 2], total: 2, described: new Set<string>() };
+  expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 2, closed: 0 });
+  const row = state.shortlistDatabase!.prepare("SELECT last_attempt_at, next_poll_at FROM sources WHERE id=?").get(src.id) as { last_attempt_at: string; next_poll_at: string };
+  expect(Date.parse(row.next_poll_at) - Date.parse(row.last_attempt_at)).toBe(60 * 60000);
+  board.listed = [1]; board.total = 1;
+  expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 1, closed: 1 });
+});
+
+it("closes nothing when the sync stopped at the page limit with postings left over", async () => {
+  const src = setup(); const all = Array.from({ length: 1001 }, (_, i) => i + 1);
+  const board = { listed: all, total: 1001, described: new Set<string>() };
+  expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 1000, closed: 0 });
+  board.listed = all.slice(1); board.total = 1000 + 5;
+  expect(await sync(src.id, smartrecruiters(board))).toEqual({ processed: 1000, closed: 0 });
+});
+
+it("keeps a stored description when a later sync returns the posting without one", async () => {
+  const src = setup(); const board = { listed: [1], total: 1, described: new Set(["1"]) };
+  await sync(src.id, smartrecruiters(board));
+  board.described.clear();
+  await sync(src.id, smartrecruiters(board));
+  expect(state.shortlistDatabase!.prepare("SELECT description, requirements FROM listings").get()).toEqual({ description: "Use Python and SQL.", requirements: '["Python","SQL"]' });
+});
+
+it("polls Adzuna every twelve hours, searches and feeds every six, company boards hourly", () => {
+  expect(interval({ provider: "adzuna", country: "in", query: "engineer" }) / 3_600_000).toBe(12);
+  expect(interval({ provider: "remotive" }) / 3_600_000).toBe(6);
+  expect(interval({ provider: "greenhouse", slug: "stripe" }) / 3_600_000).toBe(1);
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, Instant } from "./types";
 import { defaultPreferences } from "../shared/preferences";
-import { AddApplication, CalendarEvent, Money, MoveStage, Preferences, SourceConfig, Stage, WebUrl } from "./types";
+import { AddApplication, Backup, CalendarEvent, Money, MoveStage, Preferences, SourceConfig, Stage, WebUrl, Workspace } from "./types";
 
 const id = "1a000000-0000-4000-8000-000000000001";
 describe("tracker contracts", () => {
@@ -19,7 +19,7 @@ describe("tracker contracts", () => {
   });
   it("creates valid defaults for the supplied time zone", () => {
     expect(defaultPreferences("Asia/Kolkata")).toEqual({ timezone: "Asia/Kolkata", email: null,
-      frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true });
+      frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false });
     expect(() => defaultPreferences("Invalid/Zone")).toThrow();
   });
   it("starts a saved application and permits each pipeline destination", () => {
@@ -43,6 +43,11 @@ describe("tracker contracts", () => {
   it("accepts board names and public web links", () => {
     expect(SourceConfig.safeParse({ provider: "lever", slug: "acme", region: "eu" }).success).toBe(true);
     expect(SourceConfig.safeParse({ provider: "ashby", slug: "../acme" }).success).toBe(false);
+    for (const provider of ["smartrecruiters", "workable", "recruitee"]) {
+      expect(SourceConfig.safeParse({ provider, slug: "Freshworks" }).success).toBe(true);
+      expect(SourceConfig.safeParse({ provider, slug: "a/b" }).success).toBe(false);
+    }
+    expect(SourceConfig.safeParse({ provider: "recruitee", slug: "my_co" }).success).toBe(false);
     expect(WebUrl.safeParse("javascript:alert(1)").success).toBe(false);
   });
   it("validates event ordering on records as well as input", () => {
@@ -50,5 +55,14 @@ describe("tracker contracts", () => {
       startsAt: "2027-03-01T11:00:00.000Z", endsAt: null };
     expect(CalendarEvent.safeParse(event).success).toBe(true);
     expect(CalendarEvent.safeParse({ ...event, endsAt: event.startsAt }).success).toBe(false);
+  });
+  it("reads stored preferences and backups written before newer fields existed", () => {
+    const p = { email: null, frequency: "weekly", timezone: "Asia/Kolkata", quietHours: null, ghostAfterDays: null, followUpDays: 14 };
+    expect(Preferences.parse(p)).toMatchObject({ dailyTopMatches: false, notifyClosed: true });
+    expect(Workspace.parse({ activeProfileId: null }).autoSources).toBe(true);
+    const backup = { formatVersion: 1, profiles: [], activeProfileId: null, listings: [], applications: [], transitions: [], events: [], origins: [],
+      sources: [{ id, enabled: true, config: { provider: "greenhouse", slug: "acme" } }] };
+    expect(Backup.safeParse(backup).success).toBe(true);
+    expect(Backup.safeParse({ ...backup, sources: [{ id, enabled: true, config: { provider: "workable", slug: "acme" } }] }).success).toBe(true);
   });
 });

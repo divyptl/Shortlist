@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { AddApplication, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl } from "../../contracts/types";
+import { AddApplication, EditApplication, EventInput, Id, ListingFilters, ListingInput, MoveStage, ProfileInput, SourceConfig, SourcePatch, WebUrl, WorkspacePatch } from "../../contracts/types";
 import { calendarFeed, enableDiscoveryDefaults, mailStatusFor, rotateCalendar, session, syncSource, testEmail } from "../integration/actions";
 import { handleExport, handleImport } from "../integration/portability";
+import { autoMaintainSources, automationStatus } from "../integration/discovery";
 import { capturePage, capturePreflight, captureTokenStatus, revokeCaptureToken, rotateCaptureToken } from "../integration/capture";
 import { addEvent, applicationDetail, createApplication, deleteEvent, editApplication, editEvent, listApplications, moveApplication } from "./applications";
 import { data, endpoint, parse } from "./http";
@@ -11,14 +12,29 @@ import { createListing, listingCountries, listMatches, lookupListing } from "./l
 import { dashboard } from "./metrics";
 import { findDuplicates, markFollowedUp, todayFor } from "./today";
 import { uploadResume } from "../integration/resume";
-import { createSource, deleteSource, enableSource, setResume, setWeeklyGoal, getProfile, getWorkspace, listProfiles, listSources, saveProfile, selectProfile } from "./profiles";
+import { createSource, deleteSource, enableSource, setResume, setWeeklyGoal, getProfile, getWorkspaceSettings, listProfiles, listSources, saveProfile, selectProfile, setAutoSources } from "./profiles";
 
 const ProfileRef = z.strictObject({ profileId: Id });
 export const profilesGet = endpoint(() => data(listProfiles()));
-export const profilesPost = endpoint(async req => data(saveProfile(await parse(ProfileInput, req)), 201));
+/** Source upkeep after a profile change, so new roles get their searches. It never fails the save. */
+function maintain<T>(saved: T) {
+  try { autoMaintainSources(process.env, new Date(), { force: true }); }
+  catch { console.error("Shortlist could not update recommended sources."); }
+  return saved;
+}
+export const profilesPost = endpoint(async req => data(maintain(saveProfile(await parse(ProfileInput, req))), 201));
 export const profileGet = endpoint((_, { id }) => data(getProfile(Id.parse(id))));
-export const profilePut = endpoint(async (req, { id }) => data(saveProfile(await parse(ProfileInput, req), Id.parse(id))));
-export const workspaceGet = endpoint(() => data(getWorkspace()));
+export const profilePut = endpoint(async (req, { id }) => data(maintain(saveProfile(await parse(ProfileInput, req), Id.parse(id)))));
+export const workspaceGet = endpoint(() => data(getWorkspaceSettings()));
+export const workspacePatch = endpoint(async req => {
+  const workspace = setAutoSources((await parse(WorkspacePatch, req)).autoSources);
+  return data(workspace.autoSources ? maintain(workspace) : workspace);
+});
+export const automationGet = endpoint(() => data(automationStatus()));
+export const automationRun = endpoint(() => {
+  const { ran, added, skipped } = autoMaintainSources(process.env, new Date(), { force: true });
+  return data({ ran, added: added.length, skipped });
+});
 export const activePut = endpoint(async req => data(selectProfile((await parse(ProfileRef, req)).profileId)));
 export const sourcesGet = endpoint(() => data(listSources()));
 export const sourcesPost = endpoint(async req => {
@@ -42,7 +58,7 @@ export const listingsGet = endpoint((_, __, query) => {
   if (query.has("url")) return data(lookupListing(profileId, WebUrl.parse(query.get("url"))));
   if (query.get("facet") === "countries") return data(listingCountries(profileId));
   const limit = z.coerce.number().int().min(1).max(200).parse(query.get("limit") ?? 50);
-  const filters = ListingFilters.parse(Object.fromEntries(["q", "type", "season", "remote", "country", "postedWithinDays", "minScore", "skills", "hideTracked"]
+  const filters = ListingFilters.parse(Object.fromEntries(["q", "type", "season", "remote", "country", "postedWithinDays", "minScore", "skills", "hideTracked", "firstSeenAfter"]
     .flatMap(key => query.get(key) ? [[key, query.get(key)]] : [])));
   return Response.json(listMatches(profileId, query.get("cursor"), limit, { ...filters, fullyMeetsRequirements: query.get("fullyMeetsRequirements") === "true" }));
 });

@@ -21,4 +21,7 @@ it("selects enabled, never-attempted sources for the first sync", () => {
   const sources = [source(), source({ enabled: false }), source({ lastAttemptAt: at(1) })];
   expect(firstSyncTargets(sources, now)).toEqual([sources[0]]);
   expect(sourceName(source({ config: { provider: "adzuna", country: "in", query: "intern" } }))).toBe("Adzuna · IN · intern");
+  expect(sourceName(source({ config: { provider: "smartrecruiters", slug: "Freshworks" } }))).toBe("SmartRecruiters · Freshworks");
+  expect(sourceName(source({ config: { provider: "workable", slug: "acme" } }))).toBe("Workable · acme");
+  expect(sourceName(source({ config: { provider: "recruitee", slug: "bunq" } }))).toBe("Recruitee · bunq");
 });

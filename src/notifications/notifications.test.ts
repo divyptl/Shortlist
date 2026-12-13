@@ -9,7 +9,7 @@ import { alertImportStatus, imapHost } from "./imap";
 const dbs: Database.Database[] = [];
 const now = "2026-12-07T09:00:00.000Z";
 const old = "2026-11-01T10:00:00.000Z";
-const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true };
+const defaults: Prefs = { email: "jobs@example.com", timezone: "UTC", frequency: "instant", quietHours: null, ghostAfterDays: 30, followUpDays: 14, weeklyGoal: null, notifyClosed: true, dailyTopMatches: false };
 
 function setup(changes: Partial<Prefs> = {}) {
   const db = new Database(":memory:");
@@ -57,6 +57,87 @@ describe("follow-ups and closed postings", () => {
       expect(closed).toHaveLength(expected);
       if (expected) expect(closed[0]![2].items[0]!.label).toMatch(/Engineer at Shortlist is no longer listed/);
     }
+  });
+});
+
+describe("daily top matches", () => {
+  const recent = "2026-12-05T09:00:00.000Z", today = "2026-12-07T01:00:00.000Z";
+  function listing(db: Database.Database, id: string, score: number, seen: string, sortAt = now) {
+    db.prepare(`INSERT INTO listings(id,canonical_key,title,company,location,url,description,first_seen_at,last_seen_at)
+      VALUES(?,?,?,'Acme','Pune',?,'',?,?)`).run(id, id, "Role " + id, "https://example.com/" + id, seen, seen);
+    db.prepare("INSERT INTO matches(profile_id,listing_id,score,reasons,fit,matched_at,sort_at) VALUES('p',?,?,'[]',?,?,?)")
+      .run(id, score, JSON.stringify({ met: ["Go"], missing: ["Rust"], total: 2 }), seen, sortAt);
+  }
+  const tops = (send: ReturnType<typeof sender>) => send.mock.calls.filter(call => call[2].subject === "Your top matches today").map(call => call[2]);
+
+  it("queues once per local day and ranks open, untracked, recent matches", async () => {
+    const db = setup({ dailyTopMatches: true }), send = sender();
+    db.prepare("UPDATE listings SET first_seen_at=?").run(recent);
+    listing(db, "low", 55, recent); listing(db, "fresh", 90, today); listing(db, "older", 90, recent, old);
+    listing(db, "weak", 49, recent); listing(db, "stale", 95, old); listing(db, "shut", 95, recent);
+    db.prepare("UPDATE listings SET closed_at=? WHERE id='shut'").run(recent);
+    addApp(db);
+    await tick(db, "w", () => new Date(now), send);
+    await tick(db, "w", () => new Date("2026-12-07T20:00:00.000Z"), send);
+    expect(tops(send)).toEqual([{ subject: "Your top matches today", items: [
+      { label: "New · Role fresh at Acme · Pune · 90% match · you have 1 of 2 listed skills", url: "https://example.com/fresh" },
+      { label: "Role older at Acme · Pune · 90% match · you have 1 of 2 listed skills", url: "https://example.com/older" },
+      { label: "Role low at Acme · Pune · 55% match · you have 1 of 2 listed skills", url: "https://example.com/low" }] }]);
+    expect(db.prepare("SELECT count(*) n FROM deliveries WHERE kind='top'").get()).toEqual({ n: 1 });
+    await tick(db, "w", () => new Date("2026-12-08T09:00:00.000Z"), send);
+    expect(tops(send)).toHaveLength(2);
+  });
+
+  it("sends only today's email after mail was down for several days", async () => {
+    const db = setup({ dailyTopMatches: true }), send = sender();
+    listing(db, "x", 80, "2026-12-08T09:00:00.000Z");
+    for (const day of ["07", "08", "09"]) await tick(db, "w", () => new Date(`2026-12-${day}T09:00:00.000Z`), send, () => false);
+    expect(db.prepare("SELECT count(*) n FROM deliveries WHERE kind='top' AND sent_at IS NULL").get()).toEqual({ n: 3 });
+    await tick(db, "w", () => new Date("2026-12-09T10:00:00.000Z"), send);
+    expect(tops(send)).toHaveLength(1);
+    expect(db.prepare("SELECT count(*) n FROM deliveries WHERE kind='top' AND last_error='No longer eligible'").get()).toEqual({ n: 2 });
+  });
+
+  it("puts listings sent in an earlier email after unsent ones", async () => {
+    const db = setup({ dailyTopMatches: true }), send = sender();
+    db.exec("DELETE FROM matches");
+    for (let i = 0; i < 10; i++) listing(db, "a" + i, 90, recent);
+    await tick(db, "w", () => new Date(now), send);
+    listing(db, "b", 60, "2026-12-07T12:00:00.000Z");
+    await tick(db, "w", () => new Date("2026-12-08T09:00:00.000Z"), send);
+    expect(tops(send)[1]!.items[0]!.label).toMatch(/^New · Role b /);
+    expect(tops(send)[1]!.items).toHaveLength(10);
+  });
+
+  it("waits for quiet hours and coexists with the daily digest", async () => {
+    const db = setup({ dailyTopMatches: true, frequency: "daily", quietHours: { start: "08:00", end: "10:00" } }), send = sender();
+    listing(db, "x", 80, recent);
+    enqueueListingMatch(db, "p", "x", recent);
+    await tick(db, "w", () => new Date(now), send);
+    expect(send).not.toHaveBeenCalled();
+    expect(db.prepare("SELECT kind,due_at AS due FROM deliveries WHERE sent_at IS NULL ORDER BY kind").all())
+      .toEqual([{ kind: "digest", due: "2026-12-07T10:00:00.000Z" }, { kind: "top", due: "2026-12-07T10:00:00.000Z" }]);
+    await tick(db, "w", () => new Date("2026-12-07T10:00:00.000Z"), send);
+    // Monday, so the digest also carries the weekly summary.
+    expect(send.mock.calls.map(call => call[2].subject).sort()).toEqual(["Your top matches today", "Your weekly Shortlist summary"]);
+    expect(send.mock.calls.find(call => call[2].subject === "Your weekly Shortlist summary")![2].items.at(-1)!.label).toMatch(/^Role x /);
+  });
+
+  it("is off without an email, with the toggle off, or for a profile created after the slot", async () => {
+    for (const changes of [{ dailyTopMatches: false }, { dailyTopMatches: true, email: null }] as const) {
+      const db = setup(changes), send = sender(); listing(db, "x", 80, recent);
+      await tick(db, "w", () => new Date(now), send);
+      expect(tops(send)).toEqual([]);
+    }
+    const db = setup({ dailyTopMatches: true, quietHours: { start: "08:00", end: "10:00" } }), send = sender(); listing(db, "x", 80, recent);
+    db.prepare("UPDATE profiles SET created_at=?").run("2026-12-07T09:30:00.000Z");
+    await tick(db, "w", () => new Date("2026-12-07T11:00:00.000Z"), send);
+    expect(db.prepare("SELECT count(*) n FROM deliveries WHERE kind='top'").get()).toEqual({ n: 0 });
+    await tick(db, "w", () => new Date("2026-12-08T09:00:00.000Z"), send);
+    db.prepare("UPDATE profiles SET settings=json_set(settings,'$.preferences.dailyTopMatches',json('false'))").run();
+    await tick(db, "w", () => new Date("2026-12-08T10:00:00.000Z"), send);
+    expect(db.prepare("SELECT last_error AS error FROM deliveries WHERE kind='top'").all()).toEqual([{ error: "No longer eligible" }]);
+    expect(tops(send)).toEqual([]);
   });
 });
 

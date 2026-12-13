@@ -2,19 +2,34 @@ import type { z } from "zod";
 import type { Opportunity, SourceConfig } from "../../contracts/types";
 
 type Config = z.infer<typeof SourceConfig>;
-export type BoardProvider = "greenhouse" | "lever" | "ashby";
+export type BoardProvider = "greenhouse" | "lever" | "ashby" | "smartrecruiters" | "workable" | "recruitee";
 export type BoardConfig = Extract<Config, { provider: BoardProvider }>;
+export const boardProviders: Array<{ value: BoardProvider; label: string; field: string; hint: string }> = [
+  { value: "greenhouse", label: "Greenhouse", field: "Board name", hint: "The name after job-boards.greenhouse.io/." },
+  { value: "lever", label: "Lever", field: "Company site", hint: "The name after jobs.lever.co/." },
+  { value: "ashby", label: "Ashby", field: "Board name", hint: "The name after jobs.ashbyhq.com/." },
+  { value: "smartrecruiters", label: "SmartRecruiters", field: "Company identifier", hint: "The name after careers.smartrecruiters.com/, such as Freshworks. Keep its capitals." },
+  { value: "workable", label: "Workable", field: "Account name", hint: "The name after apply.workable.com/." },
+  { value: "recruitee", label: "Recruitee", field: "Subdomain", hint: "The name before .recruitee.com: letters, digits and hyphens only." },
+];
+export const isBoardProvider = (provider: string): provider is BoardProvider => boardProviders.some(p => p.value === provider);
+export const isBoardConfig = (config: Config): config is BoardConfig => isBoardProvider(config.provider);
 
 const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
+const hostLabel = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 const pageHosts: Record<string, { provider: BoardProvider; region?: "eu" }> = {
   "boards.greenhouse.io": { provider: "greenhouse" }, "job-boards.greenhouse.io": { provider: "greenhouse" },
   "job-boards.eu.greenhouse.io": { provider: "greenhouse" }, "boards.eu.greenhouse.io": { provider: "greenhouse" },
   "jobs.lever.co": { provider: "lever" }, "jobs.eu.lever.co": { provider: "lever", region: "eu" },
   "jobs.ashbyhq.com": { provider: "ashby" },
+  "jobs.smartrecruiters.com": { provider: "smartrecruiters" }, "careers.smartrecruiters.com": { provider: "smartrecruiters" },
+  "apply.workable.com": { provider: "workable" },
 };
+// Subdomains these providers use for their own sites rather than for a company's board.
+const reserved = new Set(["www", "app", "api", "apply", "blog", "careers", "docs", "help", "jobs", "resources", "status", "support"]);
 
 function board(provider: BoardProvider, slug: string | undefined | null, region: "global" | "eu" = "global"): BoardConfig | null {
-  if (!slug || !slugPattern.test(slug)) return null;
+  if (!slug || !slugPattern.test(slug) || (provider === "recruitee" && !hostLabel.test(slug))) return null;
   return provider === "lever" ? { provider, slug, region } : { provider, slug };
 }
 
@@ -31,6 +46,8 @@ export function detectBoard(value: string): BoardConfig | null {
   const page = pageHosts[host];
   if (page) {
     if (page.provider === "greenhouse" && parts[0] === "embed") return board("greenhouse", url.searchParams.get("for"));
+    if (page.provider === "workable" && parts[0] === "j") return null;
+    if (page.provider === "workable" && parts[0] === "api") return board("workable", parts[1] === "v1" && parts[2] === "widget" ? parts[4] : parts[3]);
     return board(page.provider, parts[0], page.region ?? "global");
   }
   if (host === "boards-api.greenhouse.io" && parts[0] === "v1" && parts[1] === "boards") return board("greenhouse", parts[2]);
@@ -38,6 +55,9 @@ export function detectBoard(value: string): BoardConfig | null {
     return board("lever", parts[2], host === "api.eu.lever.co" ? "eu" : "global");
   }
   if (host === "api.ashbyhq.com" && parts[0] === "posting-api" && parts[1] === "job-board") return board("ashby", parts[2]);
+  if (host === "api.smartrecruiters.com" && parts[0] === "v1" && parts[1] === "companies") return board("smartrecruiters", parts[2]);
+  const sub = /^([a-z0-9-]+)\.(workable|recruitee)\.com$/.exec(host);
+  if (sub && !reserved.has(sub[1]!)) return board(sub[2] as "workable" | "recruitee", sub[1]);
   return null;
 }
 
@@ -48,7 +68,10 @@ export function boardKey(config: BoardConfig) {
 export function boardUrl(config: BoardConfig) {
   if (config.provider === "greenhouse") return "https://job-boards.greenhouse.io/" + config.slug;
   if (config.provider === "lever") return `https://jobs${config.region === "eu" ? ".eu" : ""}.lever.co/` + config.slug;
-  return "https://jobs.ashbyhq.com/" + config.slug;
+  if (config.provider === "ashby") return "https://jobs.ashbyhq.com/" + config.slug;
+  if (config.provider === "smartrecruiters") return "https://careers.smartrecruiters.com/" + config.slug;
+  if (config.provider === "workable") return "https://apply.workable.com/" + config.slug + "/";
+  return `https://${config.slug.toLowerCase()}.recruitee.com/`;
 }
 
 export type BulkRow =
@@ -56,7 +79,8 @@ export type BulkRow =
   | { line: number; input: string; status: "invalid"; config: null; message: string };
 
 export const bulkLimit = 100;
-const prefixed = /^(greenhouse|lever|lever-eu|ashby)\s*[:/]\s*(.+)$/i;
+const prefixed = /^(greenhouse|lever|lever-eu|ashby|smartrecruiters|workable|recruitee)\s*[:/]\s*(.+)$/i;
+export const unsupportedUrl = "Not a Greenhouse, Lever, Ashby, SmartRecruiters, Workable or Recruitee board URL.";
 
 /**
  * Parses one URL, provider:slug pair or bare slug per line. Bare slugs use the fallback provider.
@@ -82,7 +106,7 @@ export function parseBulk(text: string, fallback: BoardProvider, region: "global
     } else if (/[./]/.test(input)) config = detectBoard(input);
     else config = board(fallback, input, region);
     if (!config) {
-      const message = /[./]/.test(input) ? "Not a Greenhouse, Lever or Ashby board URL." : "Board names use letters, numbers, hyphens and underscores.";
+      const message = /[./]/.test(input) ? unsupportedUrl : "Board names use letters, numbers, hyphens and underscores.";
       rows.push({ line, input, status: "invalid", config: null, message });
       return;
     }
@@ -100,6 +124,8 @@ export type Starter = { name: string; board: BoardConfig; opportunities: Opportu
 const gh = (slug: string): BoardConfig => ({ provider: "greenhouse", slug });
 const lv = (slug: string): BoardConfig => ({ provider: "lever", slug, region: "global" });
 const ab = (slug: string): BoardConfig => ({ provider: "ashby", slug });
+const sr = (slug: string): BoardConfig => ({ provider: "smartrecruiters", slug });
+const rc = (slug: string): BoardConfig => ({ provider: "recruitee", slug });
 const intern: OpportunityType[] = ["internship", "co-op", "full-time"];
 const fullTime: OpportunityType[] = ["full-time"];
 const research: OpportunityType[] = ["research", "full-time"];
@@ -195,6 +221,16 @@ export const starters: Starter[] = [
   { name: "Baseten", board: ab("baseten"), opportunities: intern, regions: ["north-america"] },
   { name: "Modal", board: ab("modal"), opportunities: intern, regions: ["north-america"] },
   { name: "Deepgram", board: ab("deepgram"), opportunities: [...intern, "research"], regions: ["north-america", "remote"] },
+  // Added 2026-12-12: SmartRecruiters and Recruitee boards that returned open postings, checked against each public API.
+  { name: "Freshworks", board: sr("Freshworks"), opportunities: fullTime, regions: ["india", "north-america", "europe"] },
+  { name: "Swiggy", board: sr("Swiggy"), opportunities: fullTime, regions: ["india"] },
+  { name: "LinkedIn", board: sr("LinkedIn3"), opportunities: fullTime, regions: ["india", "north-america", "europe", "asia-pacific"] },
+  { name: "Western Digital", board: sr("WesternDigital"), opportunities: intern, regions: ["north-america", "asia-pacific", "india"] },
+  { name: "Ubisoft", board: sr("Ubisoft2"), opportunities: fullTime, regions: ["europe", "north-america"] },
+  { name: "Delivery Hero", board: sr("DeliveryHero"), opportunities: intern, regions: ["europe", "asia-pacific"] },
+  { name: "bunq", board: rc("bunq"), opportunities: fullTime, regions: ["europe"] },
+  { name: "Channable", board: rc("channable"), opportunities: fullTime, regions: ["europe"] },
+  { name: "Vandebron", board: rc("vandebron"), opportunities: fullTime, regions: ["europe"] },
 ];
 
 const regionCountries: Record<Exclude<StarterRegion, "remote">, string[]> = {

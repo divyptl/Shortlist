@@ -15,6 +15,7 @@ export const workspace = sqliteTable("workspace", {
   singleton: integer().primaryKey(), activeProfileId: text("active_profile_id").references(() => profiles.id, { onDelete: "set null" }),
   calendarTokenHash: text("calendar_token_hash"), captureTokenHash: text("capture_token_hash"),
   mailLastTest: text("mail_last_test", { mode: "json" }).$type<z.infer<typeof MailTestOutcome>>(),
+  autoSources: integer("auto_sources", { mode: "boolean" }).notNull().default(true),
 }, t => [check("singleton_one", sql`${t.singleton} = 1`)]);
 export const sources = sqliteTable("sources", {
   id: id(), configKey: text("config_key").notNull().unique(), config: json<z.infer<typeof SourceConfig>>(),
@@ -23,6 +24,10 @@ export const sources = sqliteTable("sources", {
   lastAttemptAt: text("last_attempt_at"), consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   backoffUntil: text("backoff_until"),
 }, t => [check("failures_nonnegative", sql`${t.consecutiveFailures} >= 0`)]);
+/** Recommended sources the user deleted, so automation never adds them back. */
+export const removedSources = sqliteTable("removed_sources", {
+  configKey: text("config_key").primaryKey(), removedAt: text("removed_at").notNull(),
+});
 export const listings = sqliteTable("listings", {
   id: id(), canonicalKey: text("canonical_key").notNull().unique(), title: text().notNull(), company: text().notNull(),
   location: text(), country: text(), remote: integer({ mode: "boolean" }), opportunity: text().$type<ListingData["opportunity"]>(),

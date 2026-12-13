@@ -3,6 +3,7 @@ import { Candidate, ListingInput, Profile, SourceAdapter, SourceConfig, SourceEr
 import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonomy";
 import { alertLinks } from "./email-alerts";
 import { seasonLabel, seasonMatch } from "./season";
+import { starters } from "../features/settings/boards";
 
 type Config = typeof SourceConfig._output;
 type ProfileData = typeof Profile._output;
@@ -12,6 +13,8 @@ type Context = Parameters<SourceAdapter["fetch"]>[1];
 type Obj = Record<string, unknown>;
 const UA = "Shortlist/1.0 (+self-hosted opportunity discovery)";
 const MAX_PAGES = 10;
+/** Adzuna counts every page as a call, and evaluation keys have small limits: at most 3 pages (150 newest results) per sync. */
+export const ADZUNA_PAGES = 3;
 const TIMEOUT_MS = 15_000;
 /** Largest provider response read into memory. Larger bodies fail the sync instead of exhausting memory. */
 export const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
@@ -76,7 +79,7 @@ function normalize(input: Obj, provider: string, fallbackCompany: string, baseUr
   const company = plain(typeof companyRaw === "object" ? get(companyRaw, "name") ?? get(companyRaw, "display_name") : companyRaw) || fallbackCompany;
   const normalizedPay = money(comp.min ?? comp.minimum ?? input.salary_min, comp.max ?? comp.maximum ?? input.salary_max, comp.currency ?? input.salary_currency ?? input.currency, comp.period ?? input.salary_period ?? period);
   const kind = opportunity(input.commitment ?? input.employmentType ?? input.employment_type ?? input.type ?? input.contract_time ?? input.job_type ?? input.title);
-  const level = experience(input.experience ?? input.seniority ?? input.seniorityLevel ?? input.seniority_level ?? input.title);
+  const level = input.level !== undefined ? input.level as ListingData["experience"] : experience(input.experience ?? input.seniority ?? input.seniorityLevel ?? input.seniority_level ?? input.title);
   const country = [input.countryCode, input.country_code, input.country, get(rawLocation, "countryCode"),
     get(rawLocation, "country"), get(get(input.address, "postalAddress"), "addressCountry")]
     .map(structuredCountry).find(Boolean) ?? locationCountry(location);
@@ -127,6 +130,29 @@ async function boundedText(response: Response): Promise<string> {
   }
   return new TextDecoder().decode(Buffer.concat(chunks, total));
 }
+/** Syncs that stopped at MAX_PAGES with postings left over. A partial list is no evidence that a missing posting closed. */
+const partialRuns = new WeakSet<AbortSignal>();
+export const truncated = (signal: AbortSignal) => partialRuns.has(signal);
+/** A readable company name for a board slug that carries none: "acme-labs" becomes "Acme Labs"; mixed case is kept. */
+export function companyFromSlug(slug: string): string {
+  const words = slug.split(/[-_]+/).filter(Boolean);
+  if (/[a-z]/.test(slug) && /[A-Z]/.test(slug)) return words.join(" ");
+  return words.map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(" ") || slug;
+}
+const starterName = (provider: string, slug: string) => starters.find(({ board }) => board.provider === provider && board.slug.toLowerCase() === slug.toLowerCase())?.name;
+/** Curated starter names win over the slug, so Lever's "zoox" reads "Zoox" and Greenhouse's long legal names stay short. */
+function boardCompany(provider: string, slug: string): string {
+  return starterName(provider, slug) ?? companyFromSlug(slug);
+}
+/** Curated starter names also win over the name a board reports, so Swiggy's board reading "SWIGGY" shows as "Swiggy". */
+const reportedCompany = (provider: string, slug: string, reported: unknown) => starterName(provider, slug) ?? (text(reported) || companyFromSlug(slug));
+type Level = NonNullable<ListingData["experience"]>;
+/** Board level codes are coarse, so a level named in the title wins. Unknown codes leave the title to decide. */
+const boardLevel = (title: unknown, code: unknown, levels: Record<string, Level>) => experience(title) ?? levels[text(code)] ?? null;
+const SR_LEVELS: Record<string, Level> = { internship: "student", entry_level: "entry", associate: "entry", mid_senior_level: "mid", director: "lead", executive: "lead" };
+const RECRUITEE_LEVELS: Record<string, Level> = { student_college: "student", student_school: "student", entry_level: "entry", mid_level: "mid",
+  manager: "lead", senior_manager: "lead", executive: "lead" };
+
 function adapter(provider: SourceAdapter["provider"], run: (config: Config, context: Context) => AsyncIterable<CandidateData>): SourceAdapter {
   return { provider, async *fetch(config, context) { if (config.provider !== provider) throw new SourceError("Source configuration does not match adapter"); yield* run(config, context); } };
 }
@@ -134,20 +160,22 @@ function adapter(provider: SourceAdapter["provider"], run: (config: Config, cont
 const greenhouse = adapter("greenhouse", async function* (config, context) {
   const slug = (config as Extract<Config, {provider:"greenhouse"}>).slug;
   const result = obj(await request(context, new URL(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`)));
-  for (const item of Array.isArray(result.jobs) ? result.jobs : []) { const row = obj(item); const candidate = normalize(row, "greenhouse", slug, row.absolute_url, row.updated_at); if (candidate) yield candidate; }
+  const company = boardCompany("greenhouse", slug);
+  for (const item of Array.isArray(result.jobs) ? result.jobs : []) { const row = obj(item); const candidate = normalize(row, "greenhouse", company, row.absolute_url, row.updated_at); if (candidate) yield candidate; }
 });
 const lever = adapter("lever", async function* (config, context) {
   const value = config as Extract<Config, {provider:"lever"}>;
   const host = value.region === "eu" ? "https://api.eu.lever.co" : "https://api.lever.co";
-  let offset = 0;
-  for (let page = 0; page < MAX_PAGES; page++) {
+  const company = boardCompany("lever", value.slug); let offset = 0;
+  for (let page = 0; ; page++) {
+    if (page === MAX_PAGES) { partialRuns.add(context.signal); break; }
     const url = new URL(`/v0/postings/${encodeURIComponent(value.slug)}`, host);
     url.searchParams.set("mode", "json"); url.searchParams.set("skip", String(offset)); url.searchParams.set("limit", "100");
     const data = await request(context, url);
     const rows = Array.isArray(data) ? data : [];
     for (const item of rows) {
       const row = obj(item); const categories = obj(row.categories);
-      const candidate = normalize({ ...row, title: row.text, location: categories.location, country: row.country ?? categories.country }, "lever", value.slug, row.hostedUrl, row.createdAt ?? row.updatedAt);
+      const candidate = normalize({ ...row, title: row.text, location: categories.location, country: row.country ?? categories.country }, "lever", company, row.hostedUrl, row.createdAt ?? row.updatedAt);
       if (candidate) { candidate.location = plain(categories.location) || null; candidate.opportunity = opportunity(categories.commitment); yield* emit(candidate); }
     }
     if (rows.length < 100) break;
@@ -157,9 +185,10 @@ const lever = adapter("lever", async function* (config, context) {
 const ashby = adapter("ashby", async function* (config, context) {
   const slug = (config as Extract<Config, {provider:"ashby"}>).slug;
   const result = obj(await request(context, new URL(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}?includeCompensation=true`)));
+  const company = boardCompany("ashby", slug);
   for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
     const row = obj(item); if (row.isListed === false) continue;
-    const comp = obj(row.compensation); const candidate = normalize(row, "ashby", slug, row.jobUrl, row.publishedAt);
+    const comp = obj(row.compensation); const candidate = normalize(row, "ashby", company, row.jobUrl, row.publishedAt);
     if (candidate) { candidate.pay = money(comp.minValue ?? comp.min, comp.maxValue ?? comp.max, comp.currencyCode ?? comp.currency, comp.interval ?? comp.period); yield* emit(candidate); }
   }
 });
@@ -174,9 +203,9 @@ const adzuna = adapter("adzuna", async function* (config, context) {
   const value = config as Extract<Config, {provider:"adzuna"}>; const credentials = context.credentials;
   if (!credentials?.appId || !credentials.appKey) throw new SourceError("Adzuna credentials are not configured");
   const currency: Record<string, string> = { au:"AUD", at:"EUR", be:"EUR", br:"BRL", ca:"CAD", ch:"CHF", de:"EUR", es:"EUR", fr:"EUR", gb:"GBP", in:"INR", it:"EUR", nl:"EUR", nz:"NZD", pl:"PLN", sg:"SGD", us:"USD", za:"ZAR" };
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  for (let page = 1; page <= ADZUNA_PAGES; page++) {
     const url = new URL(`/v1/api/jobs/${encodeURIComponent(value.country)}/search/${page}`, "https://api.adzuna.com");
-    url.searchParams.set("app_id", credentials.appId); url.searchParams.set("app_key", credentials.appKey); url.searchParams.set("what", value.query); url.searchParams.set("results_per_page", "50");
+    url.searchParams.set("app_id", credentials.appId); url.searchParams.set("app_key", credentials.appKey); url.searchParams.set("what", value.query); url.searchParams.set("results_per_page", "50"); url.searchParams.set("sort_by", "date");
     const result = obj(await request(context, url)); const rows = Array.isArray(result.results) ? result.results : [];
     for (const item of rows) {
       const row = obj(item); const company = obj(row.company); const location = obj(row.location);
@@ -259,7 +288,76 @@ const emailAlerts = adapter("email-alerts", async function* (config, context) {
   }
 });
 
-const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow, remoteok, usajobs, "email-alerts": emailAlerts };
+/** Descriptions cost one request per posting (about 0.7s each), so only the newest postings get one; the rest match on title and labels. */
+const SR_DETAILS = 25; const SR_CONCURRENCY = 5;
+const smartrecruiters = adapter("smartrecruiters", async function* (config, context) {
+  const slug = (config as Extract<Config, {provider:"smartrecruiters"}>).slug;
+  const api = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings`;
+  const rows: Obj[] = [];
+  for (let page = 0; ; page++) {
+    if (page === MAX_PAGES) { partialRuns.add(context.signal); break; }
+    const url = new URL(api); url.searchParams.set("limit", "100"); url.searchParams.set("offset", String(rows.length));
+    const result = obj(await request(context, url)); const content = Array.isArray(result.content) ? result.content.map(obj) : [];
+    rows.push(...content);
+    if (content.length < 100 || rows.length >= Number(result.totalFound)) break;
+  }
+  // A failed description request stops the rest but never fails the sync; the list itself is complete.
+  const descriptions = new Map<string, string>(); let details = true;
+  const ids = rows.slice(0, SR_DETAILS).map(row => scalar(row.id)).filter(id => /^[\w-]{1,64}$/.test(id));
+  for (let i = 0; i < ids.length && details; i += SR_CONCURRENCY) {
+    await Promise.all(ids.slice(i, i + SR_CONCURRENCY).map(async id => {
+      try {
+        const sections = get(get(await request(context, new URL(`${api}/${id}`)), "jobAd"), "sections");
+        descriptions.set(id, ["jobDescription", "qualifications", "additionalInformation"].map(key => text(get(get(sections, key), "text"))).join(" "));
+      } catch { details = false; }
+    }));
+  }
+  for (const row of rows) {
+    const id = scalar(row.id); if (!id) continue;
+    const place = obj(row.location); const identifier = text(get(row.company, "identifier")) || slug;
+    const company = reportedCompany("smartrecruiters", slug, get(row.company, "name"));
+    const candidate = normalize({ ...row, title: row.name, company, location: text(place.fullLocation) || [place.city, place.region, place.country].map(text).filter(Boolean).join(", ") || null,
+      country: place.country, remote: place.remote, description: descriptions.get(id) ?? "",
+      employmentType: get(row.typeOfEmployment, "label") ?? get(row.typeOfEmployment, "id"), experience: undefined, level: boardLevel(row.name, get(row.experienceLevel, "id"), SR_LEVELS) },
+    "smartrecruiters", company, `https://jobs.smartrecruiters.com/${encodeURIComponent(identifier)}/${encodeURIComponent(id)}`, row.releasedDate);
+    if (candidate) yield candidate;
+  }
+});
+// The widget endpoint lists every published job in one response, with descriptions when asked for details.
+const workable = adapter("workable", async function* (config, context) {
+  const slug = (config as Extract<Config, {provider:"workable"}>).slug;
+  const result = obj(await request(context, new URL(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}?details=true`)));
+  const company = reportedCompany("workable", slug, result.name);
+  for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
+    const row = obj(item); const shortcode = scalar(row.shortcode); if (!shortcode) continue;
+    const place = (Array.isArray(row.locations) ? row.locations.map(obj) : []).find(location => location.hidden !== true);
+    const candidate = normalize({ ...row, id: shortcode, company, location: [row.city, row.state, row.country].map(text).filter(Boolean).join(", ") || null,
+      country: get(place, "countryCode") ?? row.country, remote: typeof row.telecommuting === "boolean" ? row.telecommuting : null,
+      employmentType: text(row.employment_type) || undefined, experience: text(row.experience) || undefined },
+    "workable", company, `https://apply.workable.com/${encodeURIComponent(slug)}/j/${encodeURIComponent(shortcode)}/`, row.published_on ?? row.created_at);
+    if (candidate) yield candidate;
+  }
+});
+const recruitee = adapter("recruitee", async function* (config, context) {
+  const slug = (config as Extract<Config, {provider:"recruitee"}>).slug.toLowerCase();
+  // The slug becomes a subdomain, so only hostname characters may reach the URL.
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug)) throw new SourceError("Recruitee company names use only letters, digits and hyphens");
+  const result = obj(await request(context, new URL(`https://${slug}.recruitee.com/api/offers/`)));
+  const amount = (value: unknown) => { const number = typeof value === "number" || typeof value === "string" && value.trim() ? Number(value) : NaN; return number > 0 ? number : null; };
+  for (const item of Array.isArray(result.offers) ? result.offers : []) {
+    const row = obj(item); if (row.status !== undefined && row.status !== "published") continue;
+    const company = reportedCompany("recruitee", slug, row.company_name);
+    const candidate = normalize({ ...row, company, company_name: undefined, salary: undefined, description: `${text(row.description)} ${text(row.requirements)}`,
+      employmentType: text(row.employment_type_code).replace(/_/g, " ") || undefined, experience: undefined, level: boardLevel(row.title, row.experience_code, RECRUITEE_LEVELS) },
+    "recruitee", company, row.careers_url, row.published_at);
+    if (!candidate) continue;
+    const salary = obj(row.salary); const period = text(salary.period).toLowerCase();
+    candidate.pay = ["hour", "month", "year"].includes(period) ? money(amount(salary.min), amount(salary.max), salary.currency, period) : null;
+    yield* emit(candidate);
+  }
+});
+
+const registry: Record<SourceAdapter["provider"], SourceAdapter> = { greenhouse, lever, ashby, remotive, adzuna, arbeitnow, remoteok, usajobs, "email-alerts": emailAlerts, smartrecruiters, workable, recruitee };
 export function getAdapter(provider: SourceAdapter["provider"]): SourceAdapter { return registry[provider]; }
 export function canonicalKey(listing: Partial<ListingData> & {url?: string | null}): string {
   if (!listing.url) return `manual:${crypto.randomUUID()}`;

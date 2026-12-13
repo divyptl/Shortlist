@@ -97,3 +97,35 @@ test("onboard, track each stage and receive the test email", async ({page})=>{
   await expect(page.getByRole("link",{name:"Python and Kubernetes intern"})).toBeAttached();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("jobs marks listings new since the last visit and folds filters away on phones", async ({page})=>{
+  const {data:{activeProfileId}}=await (await page.request.get("/api/workspace")).json() as {data:{activeProfileId:string}};
+  // A visit that started and ended well before these listings were found.
+  const old="2020-01-01T00:00:00.000Z";
+  await page.addInitScript(([key,value])=>{ if(!sessionStorage.getItem("seeded")){ localStorage.setItem(key,value); sessionStorage.setItem("seeded","1"); } },
+    [`shortlist.v1.jobs.lastVisit.${activeProfileId}`,JSON.stringify({visitStart:old,baseline:null,lastActive:old})] as const);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/discovery");
+  const toggle=page.getByRole("button",{name:/^Filters/});
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await expect(page.getByLabel("Type",{exact:true})).toBeHidden();
+  await expect(page.getByLabel("Search",{exact:true})).toBeVisible();
+  await expect(toggle).toHaveAccessibleName("Filters (1 active)");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded","true");
+  await expect(page.getByLabel("Type",{exact:true})).toBeVisible();
+  await page.getByLabel("Season").selectOption("");
+  await expect(page.getByText(/new since your last visit$/)).toBeVisible();
+  await expect(page.getByRole("list",{name:"Jobs"}).locator(".jb-new").first()).toContainText("New");
+  await page.getByLabel("Show only new").check();
+  await expect(page.getByRole("list",{name:"Jobs"})).toContainText("Python and Kubernetes intern");
+  // Reloading within the same visit keeps the markers.
+  await page.reload();
+  await expect(page.getByText(/new since your last visit$/)).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
+  expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
+  await page.setViewportSize({width:1440,height:900});
+  await expect(toggle).toBeHidden();
+  await expect(page.getByLabel("Type",{exact:true})).toBeVisible();
+});

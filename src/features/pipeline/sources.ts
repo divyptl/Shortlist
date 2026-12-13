@@ -19,6 +19,8 @@ export function sourcePhase(source: Source, now: number): Phase {
   return success !== null ? "synced" : "waiting";
 }
 
+const boardLabels = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters", workable: "Workable", recruitee: "Recruitee" };
+
 export function sourceName(source: Pick<Source, "config">) {
   const config = source.config;
   if (config.provider === "remotive") return "Remotive";
@@ -27,7 +29,7 @@ export function sourceName(source: Pick<Source, "config">) {
   if (config.provider === "remoteok") return "Remote OK";
   if (config.provider === "usajobs") return `USAJOBS · ${config.query}${config.location ? ` · ${config.location}` : ""}`;
   if (config.provider === "email-alerts") return `Email alerts · ${config.mailbox}`;
-  return `${config.provider[0]!.toUpperCase()}${config.provider.slice(1)} · ${config.slug}`;
+  return `${boardLabels[config.provider]} · ${config.slug}`;
 }
 
 /** The sources a first sync should run: enabled and never attempted. */

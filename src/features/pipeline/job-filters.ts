@@ -19,8 +19,11 @@ export function activeFilterCount(filters: JobFilterValues) {
   return Object.entries(filters).filter(([key, value]) => key !== "q" && value !== "" && value !== false).length + (filters.q.trim() ? 1 : 0);
 }
 
-/** Query string for GET /api/listings. The season filter applies only when the profile has a target season. */
-export function filterQuery(filters: JobFilterValues, profileId: string, hasSeason: boolean) {
+/**
+ * Query string for GET /api/listings. The season filter applies only when the profile has a target season.
+ * firstSeenAfter narrows to new listings; the page also filters loaded rows itself, so it is safe if the server ignores it.
+ */
+export function filterQuery(filters: JobFilterValues, profileId: string, hasSeason: boolean, firstSeenAfter?: string | null) {
   const params = new URLSearchParams({ profileId, limit: "50" });
   if (filters.q.trim()) params.set("q", filters.q.trim());
   if (filters.type) params.set("type", filters.type);
@@ -31,6 +34,7 @@ export function filterQuery(filters: JobFilterValues, profileId: string, hasSeas
   if (filters.minScore) params.set("minScore", filters.minScore);
   if (filters.skills) params.set("skills", filters.skills);
   if (filters.hideTracked) params.set("hideTracked", "true");
+  if (firstSeenAfter) params.set("firstSeenAfter", firstSeenAfter);
   return params;
 }
 
@@ -59,3 +63,27 @@ export function plainReason(reason: string): string | null {
   if (rest.includes("unknown") || rest.includes("not stated")) return `? ${title} not stated in the posting`;
   return `${title}: ${rest.replace("; score capped at 49", "")}`;
 }
+
+/** What the Jobs page remembers per profile about visits, for the "new since your last visit" markers. */
+const VisitTime = z.iso.datetime({ precision: 3 });
+export const JobsVisit = z.object({ visitStart: VisitTime, baseline: VisitTime.nullable(), lastActive: VisitTime });
+export type JobsVisitValue = z.infer<typeof JobsVisit>;
+export const VISIT_GAP_MS = 30 * 60_000;
+
+/**
+ * Works out this visit from the stored record. A visit is everything until the page has been left for VISIT_GAP_MS, so a
+ * reload or a quick trip to another page keeps the same baseline and the markers stay put. A new visit compares against
+ * the time the previous visit loaded, which can over-mark a listing that arrived mid-visit but never hides one unseen.
+ * No record means a first visit: nothing is marked.
+ */
+export function startVisit(stored: unknown, now: Date): JobsVisitValue {
+  const at = now.toISOString();
+  const previous = JobsVisit.safeParse(stored);
+  if (!previous.success) return { visitStart: at, baseline: null, lastActive: at };
+  const { visitStart, baseline, lastActive } = previous.data;
+  if (now.getTime() - Date.parse(lastActive) < VISIT_GAP_MS) return { visitStart, baseline, lastActive: at };
+  return { visitStart: at, baseline: visitStart, lastActive: at };
+}
+
+export const isNewListing = (firstSeenAt: string, baseline: string | null) => baseline !== null && Date.parse(firstSeenAt) > Date.parse(baseline);
+export const newSinceLabel = (count: number) => `${count.toLocaleString()} new since your last visit`;

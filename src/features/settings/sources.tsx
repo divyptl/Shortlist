@@ -5,20 +5,27 @@ import { Check, Eye, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Opportunity, type ProfileData, type SourceConfig, type SourceStatus } from "../../contracts/types";
 import { Button, Field, LabeledSelect } from "../../ui/primitives";
 import { api, ApiFailure } from "@/client/api";
-import { boardKey, boardUrl, bulkLimit, detectBoard, filterStarters, parseBulk, profileRegions, starterRegions,
-  type BoardConfig, type BoardProvider, type BulkRow, type StarterRegion } from "./boards";
+import { boardKey, boardProviders, boardUrl, bulkLimit, detectBoard, filterStarters, isBoardConfig, isBoardProvider, parseBulk, profileRegions,
+  starterRegions, unsupportedUrl, type BoardConfig, type BoardProvider, type BulkRow, type StarterRegion } from "./boards";
 
 type SourceStatusData = typeof SourceStatus._output;
 type SourceConfigData = typeof SourceConfig._output;
 type Provider = SourceConfigData["provider"];
 
 const providers: Array<{ value: Provider; label: string }> = [
-  { value: "greenhouse", label: "Greenhouse" }, { value: "lever", label: "Lever" }, { value: "ashby", label: "Ashby" },
+  ...boardProviders.map(({ value, label }) => ({ value, label })),
   { value: "remotive", label: "Remotive" }, { value: "adzuna", label: "Adzuna" }, { value: "arbeitnow", label: "Arbeitnow" },
   { value: "remoteok", label: "Remote OK" }, { value: "usajobs", label: "USAJOBS" }, { value: "email-alerts", label: "Email alerts (experimental)" },
 ];
-const boardProviders = providers.slice(0, 3) as Array<{ value: BoardProvider; label: string }>;
-const providerLabel = (provider: Provider) => providers.find(p => p.value === provider)!.label;
+const bulkProviders = providers.filter((p): p is { value: BoardProvider; label: string } => isBoardProvider(p.value));
+const providerLabel = (provider: Provider) => providers.find(p => p.value === provider)?.label ?? provider;
+const restart = "then run docker compose up -d --force-recreate (or restart Shortlist).";
+/** How to enable a keyed feed. Keys live only in .env, so the source can only report that they are missing. */
+const keySetup: Partial<Record<Provider, string>> = {
+  adzuna: `Adzuna needs a key from developer.adzuna.com. Its free evaluation key has small call limits, shown in your Adzuna account; each Adzuna source uses about 6 calls a day. Put ADZUNA_APP_ID and ADZUNA_APP_KEY in .env, ${restart}`,
+  usajobs: `USAJOBS needs a free key from developer.usajobs.gov. Put USAJOBS_EMAIL and USAJOBS_API_KEY in .env, ${restart}`,
+};
+const needsKey = (source: SourceStatusData) => Boolean(keySetup[source.config.provider] && source.lastError && /credential|_API_KEY|_APP_KEY/i.test(source.lastError));
 const typeLabels: Record<typeof Opportunity._output, string> = {
   internship: "Internships", "full-time": "Full-time", "part-time": "Part-time", "co-op": "Co-ops", research: "Research", freelance: "Freelance",
 };
@@ -33,8 +40,7 @@ function sourceLabel(source: Pick<SourceStatusData, "config">): string {
   if (config.provider === "email-alerts") return `Email alerts · ${config.mailbox}`;
   return `${providerLabel(config.provider)} · ${config.slug}${config.provider === "lever" ? ` · ${config.region.toUpperCase()}` : ""}`;
 }
-const boardConfigs = (sources: SourceStatusData[]) => sources.map(s => s.config)
-  .filter((config): config is BoardConfig => config.provider === "greenhouse" || config.provider === "lever" || config.provider === "ashby");
+const boardConfigs = (sources: SourceStatusData[]) => sources.map(s => s.config).filter(isBoardConfig);
 const rowText: Record<BulkRow["status"], string> = { new: "Will add", configured: "Already configured", duplicate: "Repeated line", invalid: "Not recognized" };
 const message = (error: unknown) => error instanceof Error ? error.message : "The request could not be completed.";
 const formatDate = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
@@ -70,6 +76,7 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
   React.useEffect(() => { void refresh(); }, [refresh]);
 
   const detected = pasted ? detectBoard(pasted) : null;
+  const boardField = boardProviders.find(p => p.value === provider);
   function paste(value: string) {
     setPasted(value);
     const board = detectBoard(value);
@@ -78,7 +85,7 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
 
   async function addSource(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pasted && !detected) { setError("Use a Greenhouse, Lever or Ashby board URL, or clear the field to configure a source manually."); return; }
+    if (pasted && !detected) { setError(`${unsupportedUrl} Clear the field to configure a source manually.`); return; }
     const config = buildConfig(provider, slug, region, country, query, place, mailbox);
     if (!config) { setError("Complete the required source details first."); return; }
     setWorking("new"); setError("");
@@ -165,7 +172,7 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
       {loading && !sources.length ? <p className="settings-muted" role="status">Loading configured sources…</p> : sources.length === 0 ? <p className="settings-muted">No sources configured. Add a company board or public feed below.</p> : (
         <ul className="settings-source-list">
           {sources.map(source => <li key={source.id} className="settings-source-row">
-            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last checked ${formatDate(source.lastSuccessAt)}` : "Not checked yet"}</span>{source.lastError && <span className="settings-error-text">{source.lastError}</span>}</div>
+            <div className="settings-source-copy"><strong>{sourceLabel(source)}</strong><span>{source.lastSuccessAt ? `Last checked ${formatDate(source.lastSuccessAt)}` : "Not checked yet"}</span>{source.lastError && <span className="settings-error-text">{needsKey(source) ? `Not set up. ${keySetup[source.config.provider]}` : source.lastError}</span>}</div>
             <div className="settings-source-actions"><span className={`settings-status${source.enabled ? " is-enabled" : ""}`}>{source.enabled ? "Enabled" : "Paused"}</span>
               <Button size="sm" variant="quiet" disabled={!source.enabled || working !== null} onClick={() => void sync(source)}><RefreshCw aria-hidden="true" /> {working === source.id ? "Syncing…" : "Sync"}</Button>
               <Button size="sm" variant="secondary" disabled={working !== null} onClick={() => void toggle(source)}>{source.enabled ? "Pause" : "Enable"}</Button>
@@ -176,18 +183,18 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
 
       <form className="settings-add-source" onSubmit={event => void addSource(event)}>
         <h4>Add a source</h4>
-        <Field label="Paste a careers URL" hint="Greenhouse, Lever and Ashby URLs are read on this device. Shortlist does not open the page."><input type="text" inputMode="url" value={pasted} onChange={event => paste(event.target.value)} /></Field>
-        {pasted && <p className="settings-provider-note" role="status">{detected ? `Detected ${providerLabel(detected.provider)} board “${detected.slug}”${detected.provider === "lever" && detected.region === "eu" ? " in the EU region" : ""}. Review and add below.` : "Not a Greenhouse, Lever or Ashby board URL. Other sites can be saved as applications instead."}</p>}
+        <Field label="Paste a careers URL" hint="Greenhouse, Lever, Ashby, SmartRecruiters, Workable and Recruitee URLs are read on this device. Shortlist does not open the page."><input type="text" inputMode="url" value={pasted} onChange={event => paste(event.target.value)} /></Field>
+        {pasted && <p className="settings-provider-note" role="status">{detected ? `Detected ${providerLabel(detected.provider)} board “${detected.slug}”${detected.provider === "lever" && detected.region === "eu" ? " in the EU region" : ""}. Review and add below.` : `${unsupportedUrl} Other sites can be saved as applications instead.`}</p>}
         <LabeledSelect label="Provider" value={provider} onValueChange={value => { setPasted(""); setProvider(value as Provider); }} options={providers} />
-        {(provider === "greenhouse" || provider === "lever" || provider === "ashby") && <Field label={provider === "lever" ? "Company site" : "Board name"} hint="Use the provider board name or site token."><input required maxLength={120} value={slug} onChange={event => setSlug(event.target.value)} /></Field>}
+        {boardField && <Field label={boardField.field} hint={boardField.hint}><input required maxLength={120} value={slug} onChange={event => setSlug(event.target.value)} /></Field>}
         {provider === "lever" && <LabeledSelect label="Lever region" value={region} onValueChange={value => setRegion(value as "global" | "eu")} options={[{ value: "global", label: "Global" }, { value: "eu", label: "Europe" }]} />}
         {provider === "adzuna" && <><Field label="Country code" hint="Two lowercase letters, such as us or gb."><input required pattern="[a-z]{2}" maxLength={2} value={country} onChange={event => setCountry(event.target.value.toLowerCase())} /></Field><Field label="Search query"><input required maxLength={240} value={query} onChange={event => setQuery(event.target.value)} /></Field>
-          <p className="settings-muted settings-provider-note">Adzuna needs ADZUNA_APP_ID and ADZUNA_APP_KEY in .env. Restart Shortlist after adding them.</p></>}
+          <p className="settings-muted settings-provider-note">{keySetup.adzuna} Adzuna gathers listings from many national job sites, including Indian ones.</p></>}
         {provider === "remotive" && <p className="settings-muted settings-provider-note">Remotive is a shared feed. It is limited to one fetch every six hours and its listings are delayed by 24 hours.</p>}
         {provider === "remoteok" && <p className="settings-muted settings-provider-note">Remote OK is a shared remote-jobs feed, fetched at most once every six hours. Each listing links back to Remote OK as its source.</p>}
         {provider === "usajobs" && <><Field label="Search query"><input required maxLength={240} value={query} onChange={event => setQuery(event.target.value)} /></Field>
           <Field label="Location" hint="Optional, such as Denver, Colorado."><input maxLength={240} value={place} onChange={event => setPlace(event.target.value)} /></Field>
-          <p className="settings-muted settings-provider-note">USAJOBS needs USAJOBS_EMAIL and USAJOBS_API_KEY in .env, from a free key at developer.usajobs.gov. Restart Shortlist after adding them. Listings come from USAJOBS; Shortlist is not endorsed by OPM.</p></>}
+          <p className="settings-muted settings-provider-note">{keySetup.usajobs} Listings come from USAJOBS; Shortlist is not endorsed by OPM.</p></>}
         {provider === "email-alerts" && <><Field label="Mailbox label" hint="The folder or Gmail label your job alert emails are filtered into."><input required maxLength={240} value={mailbox} onChange={event => setMailbox(event.target.value)} /></Field>
           <p className="settings-muted settings-provider-note">Experimental and off by default. Set ALERT_IMPORT_ENABLED=true in .env and restart. Shortlist signs in over IMAP with SMTP_USER and SMTP_PASS, reads this label without marking mail as read, and keeps only links to known job sites. It never opens the links.</p></>}
         {provider === "arbeitnow" && <p className="settings-muted settings-provider-note">Arbeitnow’s public job feed is paginated and shared across profiles.</p>}
@@ -196,11 +203,11 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
 
       <div className="settings-bulk">
         <h4>Add many boards</h4>
-        <Field label="Boards, one per line" hint={`Paste careers URLs, provider:name pairs such as lever:palantir, or board names. Up to ${bulkLimit} at a time.`}>
+        <Field label="Boards, one per line" hint={`Paste careers URLs, provider:name pairs such as lever:palantir or smartrecruiters:Freshworks, or board names. Up to ${bulkLimit} at a time.`}>
           <textarea rows={6} value={bulk} spellCheck={false} onChange={event => editBulk(event.target.value)} />
         </Field>
         <div className="settings-bulk-options">
-          <LabeledSelect label="Provider for board names" value={bulkProvider} onValueChange={value => editBulkOption(() => setBulkProvider(value as BoardProvider))} options={boardProviders} />
+          <LabeledSelect label="Provider for board names" value={bulkProvider} onValueChange={value => editBulkOption(() => setBulkProvider(value as BoardProvider))} options={bulkProviders} />
           {bulkProvider === "lever" && <LabeledSelect label="Lever region for board names" value={bulkRegion} onValueChange={value => editBulkOption(() => setBulkRegion(value as "global" | "eu"))} options={[{ value: "global", label: "Global" }, { value: "eu", label: "Europe" }]} />}
         </div>
         <div className="settings-inline-actions">
@@ -244,7 +251,9 @@ export function SourceSettings({ profile, notify }: { profile: ProfileData; noti
 }
 
 function buildConfig(provider: Provider, slug: string, region: "global" | "eu", country: string, query: string, place: string, mailbox: string): SourceConfigData | null {
-  if (provider === "greenhouse" || provider === "ashby") return slug.trim() ? { provider, slug: slug.trim() } : null;
+  if (provider === "greenhouse" || provider === "ashby" || provider === "smartrecruiters" || provider === "workable" || provider === "recruitee") {
+    return slug.trim() ? { provider, slug: slug.trim() } : null;
+  }
   if (provider === "lever") return slug.trim() ? { provider, slug: slug.trim(), region } : null;
   if (provider === "adzuna") return /^[a-z]{2}$/.test(country) && query.trim() ? { provider, country, query: query.trim() } : null;
   if (provider === "usajobs") return query.trim() ? { provider, query: query.trim(), location: place.trim() || null } : null;

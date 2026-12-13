@@ -8,7 +8,10 @@ function endpoint(board: BoardConfig) {
   const slug = encodeURIComponent(board.slug);
   if (board.provider === "greenhouse") return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`;
   if (board.provider === "lever") return `https://api${board.region === "eu" ? ".eu" : ""}.lever.co/v0/postings/${slug}?mode=json&limit=1`;
-  return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
+  if (board.provider === "ashby") return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
+  if (board.provider === "smartrecruiters") return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=1`;
+  if (board.provider === "workable") return `https://apply.workable.com/api/v1/widget/accounts/${slug}`;
+  return `https://${slug.toLowerCase()}.recruitee.com/api/offers/`;
 }
 
 async function openPostings(board: BoardConfig) {
@@ -16,8 +19,9 @@ async function openPostings(board: BoardConfig) {
     headers: { "User-Agent": userAgent, Accept: "application/json" } });
   if (!response.ok) return "HTTP " + response.status;
   const body = await response.json() as unknown;
-  const jobs = Array.isArray(body) ? body : (body as { jobs?: unknown }).jobs;
-  return Array.isArray(jobs) && jobs.length > 0 ? null : "no open postings";
+  const { jobs, content, offers } = body as { jobs?: unknown; content?: unknown; offers?: unknown };
+  const list = Array.isArray(body) ? body : jobs ?? content ?? offers;
+  return Array.isArray(list) && list.length > 0 ? null : "no open postings";
 }
 
 let failed = 0;

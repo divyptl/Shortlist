@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { Id, Instant, ListingInput, type ListingData, type ListingFilters } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
@@ -79,6 +79,7 @@ function filterConditions(profileId: string, filters: Filters) {
   } else if (filters.skills === "most") {
     conditions.push(sql`json_extract(${matches.fit}, '$.total') > 0 and json_array_length(${matches.fit}, '$.met') * 2 >= json_extract(${matches.fit}, '$.total')`);
   }
+  if (filters.firstSeenAfter) conditions.push(gt(listings.firstSeenAt, filters.firstSeenAfter));
   if (filters.hideTracked) conditions.push(sql`not exists (select 1 from ${applications} a where a.profile_id = ${profileId} and a.listing_id = ${listings.id})`);
   return conditions;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getAdapter, canonicalKey, scoreListing, MAX_RESPONSE_BYTES } from "./index";
+import { getAdapter, canonicalKey, scoreListing, MAX_RESPONSE_BYTES, companyFromSlug, truncated } from "./index";
 import { ListingInput, Profile } from "../contracts/types";
 
 const signal = new AbortController().signal;
@@ -52,7 +52,13 @@ describe("provider adapters", () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => { void input; return response({results:[{id:"x",title:"Engineer",redirect_url:"https://www.adzuna.com/land/ad/x",company:{display_name:"Co"},location:{display_name:"London"},salary_min:50000,salary_max:70000,created:"2026-01-01T00:00:00Z",contract_time:"full_time"}]}); });
     const [row] = await collect("adzuna", {provider:"adzuna",country:"gb",query:"engineer"}, fetch, {appId:"id",appKey:"secret"});
     expect(row).toMatchObject({externalId:"adzuna:x",country:"GB",pay:{amount:60000,currency:"GBP",period:"year"},postedAt:"2026-01-01T00:00:00.000Z"});
-    const url = new URL(String(fetch.mock.calls[0]?.[0])); expect(url.origin).toBe("https://api.adzuna.com"); expect(url.searchParams.get("app_key")).toBe("secret");
+    const url = new URL(String(fetch.mock.calls[0]?.[0])); expect(url.origin).toBe("https://api.adzuna.com"); expect(url.searchParams.get("app_key")).toBe("secret"); expect(url.searchParams.get("sort_by")).toBe("date");
+  });
+  it("reads at most three Adzuna pages per sync", async () => {
+    const page = (n: number) => Array.from({ length: 50 }, (_, i) => ({ id: `${n}-${i}`, title: "Engineer", redirect_url: `https://www.adzuna.in/land/ad/${n}-${i}`, company: { display_name: "Co" } }));
+    const fetch = vi.fn(async (input: RequestInfo | URL) => response({ results: page(Number(new URL(String(input)).pathname.split("/").pop())) }));
+    const rows = await collect("adzuna", {provider:"adzuna",country:"in",query:"engineer"}, fetch, {appId:"id",appKey:"secret"});
+    expect(fetch).toHaveBeenCalledTimes(3); expect(rows).toHaveLength(150);
   });
   it("maps Arbeitnow epoch seconds and validates next-page origin", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes("page=2") ? response({data:[],links:{next:null}}) : response({data:[{slug:"a",title:"Research Assistant",company_name:"Lab",url:"https://www.arbeitnow.com/jobs/a",created_at:1735689600}],links:{next:"https://www.arbeitnow.com/api/job-board-api?page=2"}}));
@@ -143,5 +149,137 @@ describe("added public sources", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(rows).toEqual([expect.objectContaining({ title: "Data Analyst Intern", url: "https://www.linkedin.com/jobs/view/4242", opportunity: "internship", postedAt: "2026-12-11T08:00:00.000Z" })]);
     await expect((async () => { for await (const row of getAdapter("email-alerts").fetch({ provider: "email-alerts", mailbox: "x" }, { fetch, signal })) void row; })()).rejects.toThrow("turned off");
+  });
+});
+
+describe("company boards added for India and Europe", () => {
+  async function run(config: Parameters<ReturnType<typeof getAdapter>["fetch"]>[0], fetch: typeof globalThis.fetch) {
+    const own = new AbortController().signal; const rows = [];
+    for await (const row of getAdapter(config.provider).fetch(config, { fetch, signal: own })) rows.push(row);
+    return { rows, truncated: truncated(own) };
+  }
+  // Shapes follow api.smartrecruiters.com/v1/companies/Freshworks/postings and its per-posting detail.
+  const srPosting = (id: string, name = "Software Engineer Intern") => ({ id, name, uuid: "u-" + id, refNumber: "P1", company: { identifier: "Freshworks", name: "Freshworks" },
+    releasedDate: "2026-12-11T21:24:42.340Z", location: { city: "Chennai", region: "TN", country: "in", remote: false, hybrid: true, fullLocation: "Chennai, TN, India" },
+    typeOfEmployment: { id: "intern", label: "Internship" }, experienceLevel: { id: "entry_level", label: "Entry Level" }, visibility: "PUBLIC",
+    ref: "https://api.smartrecruiters.com/v1/companies/Freshworks/postings/" + id });
+
+  it("maps SmartRecruiters postings, pages by offset and adds descriptions from detail requests", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe("https://api.smartrecruiters.com");
+      if (url.pathname.endsWith("/postings/744000001")) return response({ id: "744000001", jobAd: { sections: {
+        companyDescription: { title: "Company", text: "<p>We sell software.</p>" }, jobDescription: { title: "Job", text: "<p>Build services in Java and Kubernetes.</p>" },
+        qualifications: { title: "Q", text: "<ul><li>SQL</li></ul>" }, additionalInformation: { title: "A", text: "" } } } });
+      if (url.pathname.includes("/postings/")) return response({}, 500);
+      const offset = Number(url.searchParams.get("offset"));
+      expect(url.pathname).toBe("/v1/companies/freshworks/postings"); expect(url.searchParams.get("limit")).toBe("100");
+      return response({ offset, limit: 100, totalFound: 101, content: offset === 0 ? Array.from({ length: 100 }, (_, i) => srPosting(String(744000001 + i))) : [srPosting("744000999", "Senior Data Engineer")] });
+    });
+    const { rows, truncated: partial } = await run({ provider: "smartrecruiters", slug: "freshworks" }, fetch);
+    expect(rows).toHaveLength(101); expect(partial).toBe(false);
+    expect(rows[0]).toMatchObject({ externalId: "smartrecruiters:744000001", company: "Freshworks", location: "Chennai, TN, India", country: "IN", remote: false,
+      opportunity: "internship", experience: "student", url: "https://jobs.smartrecruiters.com/Freshworks/744000001", postedAt: "2026-12-11T21:24:42.340Z" });
+    expect(rows[0]!.description).toBe("Build services in Java and Kubernetes. SQL");
+    expect(rows[0]!.requirements).toEqual(expect.arrayContaining(["Java", "Kubernetes", "SQL"]));
+    // A failed detail request stops further detail requests without failing the board.
+    expect(rows[1]!.description).toBe("");
+    const detailCalls = fetch.mock.calls.filter(([input]) => new URL(String(input)).pathname.includes("/postings/"));
+    expect(detailCalls.length).toBeLessThanOrEqual(10);
+    expect(rows[100]).toMatchObject({ title: "Senior Data Engineer", description: "" });
+  });
+
+  it("reads SmartRecruiters level ids, lets the title decide unknown ones, and prefers the curated starter name", async () => {
+    const posting = (id: string, name: string, level: string) => ({ ...srPosting(id, name), company: { identifier: "Swiggy", name: "SWIGGY" },
+      experienceLevel: { id: level, label: "Not Applicable" } });
+    const fetch = vi.fn(async (input: RequestInfo | URL) => new URL(String(input)).pathname.includes("/postings/") ? response({}) : response({ totalFound: 4, content: [
+      posting("1", "Senior Software Engineer", "not_applicable"), posting("2", "Software Engineer", "entry_level"),
+      posting("3", "Engineering Manager", "director"), posting("4", "Software Engineer", "something_new")] }));
+    const { rows } = await run({ provider: "smartrecruiters", slug: "Swiggy" }, fetch);
+    expect(rows.map(row => [row.company, row.experience])).toEqual([["Swiggy", "senior"], ["Swiggy", "entry"], ["Swiggy", "lead"], ["Swiggy", null]]);
+  });
+
+  it("marks a SmartRecruiters sync truncated when postings remain after the page limit", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes("/postings/")) return response({ jobAd: { sections: {} } });
+      const offset = Number(url.searchParams.get("offset"));
+      return response({ offset, limit: 100, totalFound: 5059, content: Array.from({ length: 100 }, (_, i) => srPosting(String(offset + i))) });
+    });
+    const { rows, truncated: partial } = await run({ provider: "smartrecruiters", slug: "BoschGroup" }, fetch);
+    expect(rows).toHaveLength(1000); expect(partial).toBe(true);
+  });
+
+  it("maps a Workable widget account with its company name, location and description", async () => {
+    // Shape follows apply.workable.com/api/v1/widget/accounts/huggingface?details=true.
+    const fetch = vi.fn(async (input: RequestInfo | URL) => { expect(String(input)).toBe("https://apply.workable.com/api/v1/widget/accounts/huggingface?details=true"); return response({
+      name: "Hugging Face", description: "About us", jobs: [
+        { title: "Open-Source Machine Learning Engineer - EMEA Remote", shortcode: "81B46579FE", code: "", employment_type: "Full-time", telecommuting: true, department: "Open Source",
+          url: "https://apply.workable.com/j/81B46579FE", published_on: "2026-05-29", created_at: "2026-05-29", country: "France", city: "Paris", state: "Île-de-France",
+          education: "", experience: "", function: "Engineering", locations: [{ country: "France", countryCode: "FR", city: "Paris", region: "Île-de-France", hidden: false }],
+          description: "<p>Work on Python and PyTorch libraries.</p>" },
+        { title: "No shortcode", url: "https://apply.workable.com/j/x" },
+      ] }); });
+    const { rows, truncated: partial } = await run({ provider: "workable", slug: "huggingface" }, fetch);
+    expect(rows).toHaveLength(1); expect(partial).toBe(false);
+    expect(rows[0]).toMatchObject({ externalId: "workable:81B46579FE", company: "Hugging Face", location: "Paris, Île-de-France, France", country: "FR", remote: true,
+      opportunity: "full-time", url: "https://apply.workable.com/huggingface/j/81B46579FE/", postedAt: "2026-05-29T00:00:00.000Z" });
+    expect(rows[0]!.requirements).toEqual(expect.arrayContaining(["Python", "PyTorch"]));
+  });
+
+  it("maps Recruitee offers from the company subdomain, including string salaries", async () => {
+    // Shape follows bunq.recruitee.com/api/offers/ and channable.recruitee.com/api/offers/.
+    const offer = { id: 2861327, guid: "cpbnl", slug: "finance-analyst", status: "published", title: "Finance AI & Automation Analyst", company_name: "bunq",
+      careers_url: "https://careers.bunq.com/o/finance-analyst", location: "Amsterdam, Noord-Holland, Netherlands", country_code: "NL", remote: false, hybrid: true,
+      employment_type_code: "fulltime_permanent", experience_code: "mid_level", published_at: "2026-12-09 10:27:30 UTC",
+      description: "<p>Model rates in Python.</p>", requirements: "<ul><li>Strong SQL</li></ul>", salary: { min: "3750", max: "5250", period: "month", currency: "EUR" } };
+    const fetch = vi.fn(async (input: RequestInfo | URL) => { expect(String(input)).toBe("https://bunq.recruitee.com/api/offers/"); return response({ offers: [
+      offer, { ...offer, id: 2, title: "Intern", employment_type_code: "internship", salary: { min: "0", max: "0", period: "month", currency: "DKK" } },
+      { ...offer, id: 3, status: "draft" },
+    ] }); });
+    const { rows, truncated: partial } = await run({ provider: "recruitee", slug: "Bunq" }, fetch);
+    expect(rows).toHaveLength(2); expect(partial).toBe(false);
+    expect(rows[0]).toMatchObject({ externalId: "recruitee:2861327", company: "bunq", country: "NL", remote: false, opportunity: "full-time", experience: "mid",
+      url: "https://careers.bunq.com/o/finance-analyst", postedAt: "2026-12-09T10:27:30.000Z", pay: { amount: 4500, currency: "EUR", period: "month" } });
+    expect(rows[0]!.requirements).toEqual(expect.arrayContaining(["Python", "SQL"]));
+    expect(rows[1]).toMatchObject({ opportunity: "internship", pay: null });
+  });
+
+  it("maps Recruitee experience codes, reading the title for experienced and unknown codes", async () => {
+    const offer = (id: number, title: string, code: string) => ({ id, title, experience_code: code, company_name: "Acme", careers_url: "https://acme.recruitee.com/o/" + id });
+    const fetch = vi.fn(async () => response({ offers: [offer(1, "Head of Security", "experienced"), offer(2, "Engineering Team Lead", "something_new"),
+      offer(3, "Backend Engineer", "experienced"), offer(4, "Backend Engineer", "manager"), offer(5, "Backend Engineer", "entry_level"), offer(6, "Analyst", "student_college")] }));
+    const { rows } = await run({ provider: "recruitee", slug: "acme" }, fetch);
+    expect(rows.map(row => row.experience)).toEqual(["lead", "lead", null, "lead", "entry", "student"]);
+  });
+
+  it("refuses a Recruitee slug that is not a hostname label", async () => {
+    const fetch = vi.fn();
+    await expect(run({ provider: "recruitee", slug: "acme_labs" }, fetch)).rejects.toThrow("letters, digits and hyphens");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("marks a Lever sync truncated when every page is full", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) => { const skip = Number(new URL(String(input)).searchParams.get("skip"));
+      return response(Array.from({ length: 100 }, (_, i) => ({ id: String(skip + i), text: "Engineer", hostedUrl: `https://jobs.lever.co/zoox/${skip + i}`, categories: {} }))); });
+    const { rows, truncated: partial } = await run({ provider: "lever", slug: "zoox", region: "global" }, fetch);
+    expect(rows).toHaveLength(1000); expect(partial).toBe(true); expect(rows[0]!.company).toBe("Zoox");
+  });
+});
+
+describe("company names for boards that return none", () => {
+  it("prettifies a slug and keeps deliberate capitals", () => {
+    expect(companyFromSlug("zoox")).toBe("Zoox");
+    expect(companyFromSlug("acme-labs_inc")).toBe("Acme Labs Inc");
+    expect(companyFromSlug("BoschGroup")).toBe("BoschGroup");
+    expect(companyFromSlug("open-AI")).toBe("open AI");
+  });
+  it("uses the curated starter name, then the prettified slug, when postings carry no company", async () => {
+    const ashby = vi.fn(async () => response({ jobs: [{ id: "a", title: "Engineer", jobUrl: "https://jobs.ashbyhq.com/notion/a" }] }));
+    expect((await collect("ashby", { provider: "ashby", slug: "notion" }, ashby))[0]!.company).toBe("Notion");
+    const greenhouse = vi.fn(async () => response({ jobs: [{ id: 1, title: "Engineer", absolute_url: "https://boards.greenhouse.io/acme-robotics/jobs/1" }] }));
+    expect((await collect("greenhouse", { provider: "greenhouse", slug: "acme-robotics" }, greenhouse))[0]!.company).toBe("Acme Robotics");
+    const named = vi.fn(async () => response({ jobs: [{ id: 1, title: "Engineer", company_name: "Razorpay Software Private Limited", absolute_url: "https://boards.greenhouse.io/x/jobs/1" }] }));
+    expect((await collect("greenhouse", { provider: "greenhouse", slug: "unlisted" }, named))[0]!.company).toBe("Razorpay Software Private Limited");
   });
 });
