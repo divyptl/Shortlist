@@ -154,6 +154,9 @@
 .jb-score[data-level="good"] { color: var(--text); }
 .jb-score[data-level="low"] { color: var(--muted); font-weight: 400; }
 .jb-skills { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: var(--font-data); }
+.jb-company-site { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--secondary); font-size: var(--type-caption); }
+.jb-company-site:hover { color: var(--text); }
+.jb-company-site svg { width: 12px; height: 12px; }
 .jb-saved { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--accent); font-size: var(--type-body); text-decoration: none; min-height: 30px; }
 .jb-more { display: flex; justify-content: center; padding: var(--space-2) 0; }
 .jb-filter-panel { display: contents; }

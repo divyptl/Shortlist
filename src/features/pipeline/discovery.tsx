@@ -10,6 +10,7 @@ import { ResumeCheck } from "../detail/resume-check";
 import { Button, EmptyState, ErrorState, LoadingState } from "../../ui/primitives";
 import { errorMessage, readLocal, writeLocal, type MatchRow, type Row } from "./model";
 import { DiscoverySources } from "./sync";
+import { companySiteLink } from "./company-site";
 import { activeFilterCount, applyOutcome, emptyJobFilters, filterQuery, isNewListing, isWatched, JobFilters, matchLabel, newSinceLabel, peopleLabel, plainReason, postedLabel,
   profileSkills, skillsLabel, skillsUnset, startVisit, type JobFilterValues } from "./job-filters";
 
@@ -295,6 +296,7 @@ function JobRow({ row, tracked, isNew, saving, watched, watching, skills, skillS
 }) {
   const { listing, match, origins, contactCount = 0 } = row;
   const sources = [...new Set(origins.map(origin => origin.provider))];
+  const companySite = companySiteLink(listing);
   const why = match.reasons.map(plainReason).filter((reason): reason is string => !!reason);
   const level = match.score >= 85 ? "great" : match.score >= 70 ? "good" : "low";
   const [checkOpen, setCheckOpen] = useState(false);
@@ -340,6 +342,8 @@ function JobRow({ row, tracked, isNew, saving, watched, watching, skills, skillS
       {tracked && <Link className="jb-saved" href={`/applications/${tracked.application.id}`}><Check aria-hidden="true"/>{stage}</Link>}
       {listing.url && (!stage || stage === "Saved") && <Button size="sm" variant="primary" disabled={!!saving} onClick={actions.apply}
         aria-label={`Apply to ${listing.title} at ${listing.company} (opens in a new tab and marks it Applied)`}><Send aria-hidden="true"/>{busy === "apply" ? "Marking…" : "Apply"}</Button>}
+      {companySite && <a className="jb-company-site" href={companySite.href} target="_blank" rel="noreferrer"
+        aria-label={`${companySite.label}: look for ${listing.title} on ${listing.company}'s own site (opens in a new tab)`}>{companySite.label}<ExternalLink aria-hidden="true"/></a>}
       {!tracked && <Button size="sm" variant="secondary" disabled={!!saving} onClick={actions.save}><Bookmark aria-hidden="true"/>{busy === "save" ? "Saving…" : "Save"}</Button>}
     </div>
   </li>;
