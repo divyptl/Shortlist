@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { FileText, Trash2, Upload } from "lucide-react";
+import { FileText, Plus, Trash2, Upload, X } from "lucide-react";
 import type { z } from "zod";
 import { api } from "@/client/api";
 import { type AlertPreview, Opportunity, type ProfileData, type ProfileInput, type Season } from "@/contracts/types";
@@ -32,18 +32,18 @@ export function ProfilePage({ profile: initial }: { profile: ProfileData }) {
   const [revision, setRevision] = useState(0);
   const saved = (next: ProfileData) => { setProfile(next); router.refresh(); };
   return <div className="pf-page">
-    <ResumeCard profile={profile} onSaved={saved}/>
+    <ResumeCard profile={profile} onSaved={saved} onSkillsSaved={next => { saved(next); setRevision(value => value + 1); }}/>
     <SearchCard key={"search" + revision} profile={profile} onSaved={saved}/>
     <AlertsCard key={"alerts" + revision} profile={profile} onSaved={saved}/>
     <details className="pf-more">
       <summary>All matching preferences</summary>
       <p>Keywords, companies, experience level, pay, reminders and quiet hours.</p>
-      <ProfileEditor profile={profile} onSaved={next => { saved(next); setRevision(value => value + 1); }}/>
+      <ProfileEditor key={"editor" + revision} profile={profile} onSaved={next => { saved(next); setRevision(value => value + 1); }}/>
     </details>
   </div>;
 }
 
-function ResumeCard({ profile, onSaved }: { profile: ProfileData; onSaved: (profile: ProfileData) => void }) {
+function ResumeCard({ profile, onSaved, onSkillsSaved }: { profile: ProfileData; onSaved: (profile: ProfileData) => void; onSkillsSaved: (profile: ProfileData) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -54,7 +54,7 @@ function ResumeCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
     try {
       const next = await api<ProfileData>(`/api/profiles/${profile.id}/resume`, { method: "POST", body: form });
       onSaved(next);
-      setStatus(next.resume?.skills.length ? `Found ${next.resume.skills.length} skills. Job matches now use them.` : "Uploaded, but no skills we recognize were found. Add skills under All matching preferences.");
+      setStatus(next.resume?.skills.length ? `Found ${next.resume.skills.length} skills. Job matches now use them.` : "Uploaded, but no skills we recognize were found. Add yours below.");
     } catch (error) { setStatus(message(error)); }
     finally { setBusy(false); if (input.current) input.current.value = ""; }
   }
@@ -80,9 +80,49 @@ function ResumeCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
       onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) void upload(file); }}>
       <Upload aria-hidden="true"/><strong>{busy ? "Reading your resume…" : "Upload your resume"}</strong><span>PDF, Word (.docx) or text, up to 5 MB. Drop it here or click to choose.</span>
     </button>}
+    <SkillAdder profile={profile} onSaved={onSkillsSaved}/>
     <p className="pf-note">Shortlist keeps only the file name and the skills it finds. The file itself is read and discarded.</p>
     {status && <p className="pf-status" role="status">{status}</p>}
   </section>;
+}
+
+const MAX_SKILLS = 100;
+const sameSkill = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Skills you add yourself. They count for matching alongside the resume's, and stay when the resume is replaced or removed. */
+function SkillAdder({ profile, onSaved }: { profile: ProfileData; onSaved: (profile: ProfileData) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const fromResume = profile.resume?.skills ?? [];
+  async function save(skills: string[], done: string) {
+    setBusy(true); setStatus("");
+    try { onSaved(await api<ProfileData>(`/api/profiles/${profile.id}`, { method: "PUT", body: JSON.stringify({ ...toInput(profile), skills }) })); setStatus(done); return true; }
+    catch (error) { setStatus(message(error)); return false; }
+    finally { setBusy(false); }
+  }
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    const typed = [...new Set(text.split(",").map(skill => skill.trim()).filter(Boolean))];
+    if (!typed.length) { setStatus("Type a skill first."); return; }
+    if (typed.some(skill => skill.length > 240)) { setStatus("Each skill can be up to 240 characters."); return; }
+    const fresh = typed.filter(skill => !profile.skills.some(have => sameSkill(have, skill)) && !fromResume.some(have => sameSkill(have, skill)));
+    if (!fresh.length) { setStatus(typed.length === 1 ? `${typed[0]} is already in your skills.` : "Those are already in your skills."); return; }
+    if (profile.skills.length + fresh.length > MAX_SKILLS) { setStatus(`You can add up to ${MAX_SKILLS} skills. Remove some first.`); return; }
+    if (await save([...profile.skills, ...fresh], `Added ${fresh.join(", ")}. Job matches are updated.`)) setText("");
+  }
+  return <div className="pf-skills">
+    <h3 id="pf-own-skills">Skills you added</h3>
+    {profile.skills.length > 0 ? <ul className="pf-chips" aria-labelledby="pf-own-skills">{profile.skills.map(skill => <li key={skill} className="pf-chip-removable">{skill}
+      <button type="button" disabled={busy} aria-label={`Remove ${skill}`} onClick={() => void save(profile.skills.filter(have => have !== skill), `Removed ${skill}. Job matches are updated.`)}><X aria-hidden="true"/></button></li>)}</ul>
+      : <p className="pf-note">{profile.resume ? "Missing something from your resume? Add it here." : "Add your skills here, or upload a resume to find them."}</p>}
+    <form className="pf-skill-form" onSubmit={event => void add(event)}>
+      <Field label="Add skills"><input value={text} maxLength={2000} disabled={busy} aria-describedby="pf-skill-hint" onChange={event => setText(event.target.value)}/></Field>
+      <Button type="submit" variant="secondary" disabled={busy}><Plus aria-hidden="true"/>{busy ? "Saving…" : "Add"}</Button>
+    </form>
+    <p className="pf-note" id="pf-skill-hint">Separate several with commas, such as Docker, Figma, Public speaking.</p>
+    {status && <p className="pf-status" role="status">{status}</p>}
+  </div>;
 }
 
 function SearchCard({ profile, onSaved }: { profile: ProfileData; onSaved: (profile: ProfileData) => void }) {

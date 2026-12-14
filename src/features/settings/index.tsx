@@ -6,8 +6,6 @@ import { CaptureSettings } from "./capture";
 import { AutomationSettings } from "./automation";
 import { ResearchPrograms } from "./research-programs";
 import { HiddenPanel } from "./hidden";
-import { ContactsPanel } from "./contacts";
-import { TemplatesPanel } from "./templates";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDownToLine, CalendarDays, Check, Copy, KeyRound, Plus, Upload } from "lucide-react";
@@ -70,7 +68,7 @@ export function Settings({ profile }: { profile: ProfileData }) {
   return (
     <div className="settings-page">
       <header className="settings-heading">
-        <div><p>Where Shortlist looks for jobs, hidden companies, your contacts and message templates, plus tools and your data. Your resume, search and email alerts are in <Link href="/profile">Resume &amp; alerts</Link>.</p></div>
+        <div><p>Where Shortlist looks for jobs, hidden companies, plus tools and your data. Your resume, search and email alerts are in <Link href="/profile">Resume &amp; alerts</Link>; your contacts and message templates are in <Link href="/connections">Connections</Link>.</p></div>
         <Link className="settings-link" href="/onboarding"><Plus aria-hidden="true" /> New search profile</Link>
       </header>
 
@@ -81,10 +79,6 @@ export function Settings({ profile }: { profile: ProfileData }) {
       <AutomationSettings profile={currentProfile} notify={setNotice} onSourcesAdded={() => setSourcesVersion(version => version + 1)} />
 
       <HiddenPanel profileId={currentProfile.id} />
-
-      <ContactsPanel />
-
-      <TemplatesPanel />
 
       <details className="settings-more">
         <summary>Browser extension, calendar, import and export, sign out</summary>

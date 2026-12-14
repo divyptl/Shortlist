@@ -57,7 +57,7 @@ function legacyCopy(text: string) {
 }
 
 /**
- * Messages filled from the application: the built-in emails and LinkedIn messages plus your own templates from Settings.
+ * Messages filled from the application: the built-in emails and LinkedIn messages plus your own templates from Connections.
  * Edit, then copy, open in your mail app, or copy and open the person's LinkedIn profile.
  */
 export function MessageTemplates({ source, initialKind, onCopied, preset }: {
@@ -177,7 +177,7 @@ export function MessageTemplates({ source, initialKind, onCopied, preset }: {
         }}/></label>
     </div>
     {channel === "email" && <Field label="Subject"><input value={message.subject} maxLength={200} onChange={e => setDraft({ ...message, subject: e.target.value })}/></Field>}
-    <Field label="Message" hint={people.length ? undefined : "Add a contact in Edit details, or import your LinkedIn connections in Settings, to greet someone by name."}>
+    <Field label="Message" hint={people.length ? undefined : "Add a contact in Edit details, or import your LinkedIn connections in Connections, to greet someone by name."}>
       <textarea ref={body} rows={8} value={message.body} aria-describedby={channel === "linkedin" ? counterId : undefined}
         onChange={e => setDraft({ ...message, body: e.target.value })}/></Field>
     <span className="ui-sr-only" role="status">{over ? `Over the ${LINKEDIN_NOTE_LIMIT}-character connection note limit.`

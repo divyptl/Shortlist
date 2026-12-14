@@ -155,7 +155,7 @@ Shortlist cannot connect to your LinkedIn account. LinkedIn offers no API that l
 1. Open LinkedIn's [Get a copy of your data](https://www.linkedin.com/mypreferences/d/download-my-data) page (**Settings & Privacy → Data privacy**).
 2. Choose **Want something in particular?**, tick **Connections** only and select **Request archive**.
 3. LinkedIn emails you when it is ready, usually within an hour. Download and unzip it.
-4. In **Settings → People you know**, choose `Connections.csv`, check the preview (added, updated, skipped and any problem rows), then **Import**.
+4. In **Connections → People you know**, choose `Connections.csv`, check the preview (added, updated, skipped and any problem rows), then **Import**.
 
 Import again any time to refresh. People are matched by name and company, or by their LinkedIn profile link, so nobody is duplicated: someone who changed jobs moves to their new company. Details missing from a new export never blank ones you have. You can also **Add someone by hand**; hand-added people are kept when you **Remove imported LinkedIn contacts**. Emails are present only for connections who allow it. Exports requested from 20 December 2026 are reported to leave out companies, and Shortlist needs the company to match people to jobs, so request yours before then or add people by hand.
 
@@ -165,7 +165,7 @@ Jobs cards then show "N people you know", and the application page lists them un
 
 Each application's **Message templates** write a follow-up, referral ask, thank-you, cold email to a recruiter, LinkedIn connection note or LinkedIn referral message from the job, the company and the person you pick, short and casual or formal. Edit the text, then copy it, open it in your mail app, or copy it and open the person's LinkedIn profile. LinkedIn messages show a character count against the 200-character connection note limit (300 with some Premium accounts).
 
-Write your own in **Settings → Message templates**, or duplicate a built-in to edit. Placeholders are filled from each job:
+Write your own in **Connections → Message templates**, or duplicate a built-in to edit. Placeholders are filled from each job:
 
 | Placeholder | Filled with |
 | --- | --- |

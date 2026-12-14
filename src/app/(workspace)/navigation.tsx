@@ -1,11 +1,11 @@
 "use client";
 import { usePathname,useRouter } from "next/navigation";
 import { useState } from "react";
-import { ChartNoAxesColumn, Columns3, FileText, Search, Settings, Sun } from "lucide-react";
+import { ChartNoAxesColumn, Columns3, FileText, Search, Settings, Sun, Users } from "lucide-react";
 import { AppShell } from "@/ui/shell";
 import { api } from "@/client/api";
 // Jobs comes first: finding roles is the main reason to open Shortlist.
-const items=[{id:"discovery",label:"Jobs",icon:<Search/>},{id:"pipeline",label:"Applications",icon:<Columns3/>},{id:"today",label:"Today",icon:<Sun/>},
+const items=[{id:"discovery",label:"Jobs",icon:<Search/>},{id:"pipeline",label:"Applications",icon:<Columns3/>},{id:"connections",label:"Connections",icon:<Users/>},{id:"today",label:"Today",icon:<Sun/>},
  {id:"profile",label:"Resume & alerts",icon:<FileText/>},{id:"settings",label:"Settings",icon:<Settings/>}];
 const extra=[{id:"dashboard",label:"Stats",icon:<ChartNoAxesColumn/>}];
 export function Navigation({children,profiles,active}:{children:React.ReactNode;profiles:{id:string;name:string}[];active:string}) {

@@ -47,7 +47,7 @@ export function People({ company, title, onAsk }: {
     <div className={outreach.people}>
       {current.people === null ? <p className={outreach.hint}>Looking for people at {company}…</p>
         : current.error ? <p className={outreach.hint} role="alert">{current.error} <Button size="sm" variant="quiet" onClick={() => { setState({ company, people: null, error: "" }); setAttempt(n => n + 1); }}>Try again</Button></p>
-        : !exact.length && !possible.length ? <p className={outreach.hint}>No one you know at {company} yet. <Link href="/settings#contacts">Import your LinkedIn connections in Settings.</Link>{" "}
+        : !exact.length && !possible.length ? <p className={outreach.hint}>No one you know at {company} yet. <Link href="/connections">Import your LinkedIn connections in Connections.</Link>{" "}
           <a href={"https://www.linkedin.com/search/results/people/?" + new URLSearchParams({ keywords: company })} target="_blank" rel="noopener noreferrer">Search LinkedIn for people at {company}</a></p>
         : <>
           {exact.length > 0 && <ul aria-label={`People at ${company}`}>{exact.map(row)}</ul>}

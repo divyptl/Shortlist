@@ -248,7 +248,7 @@ test("the jobs resume check waits for profile skills and offers a retry", async 
 });
 
 test("an open template editor blocks edits and duplicates that would discard it", async ({page})=>{
-  await page.goto("/settings");
+  await page.goto("/connections");
   const section=page.locator("#templates");
   await section.getByRole("button",{name:"New template"}).click();
   await expect(section.getByRole("button",{name:"New template"})).toBeDisabled();
