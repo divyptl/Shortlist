@@ -49,7 +49,14 @@ const levelWords = (value: unknown) => text(value).toLocaleLowerCase().replace(/
 const words = (source: string, flags = "") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${source})(?![\\p{L}\\p{N}])`, "u" + flags);
 const INTERN = words("interns?|internships?");
 const CO_OP = words("co ?ops?|co ?operative education");
-const RESEARCH = words("research|researchers?|ph ?d|postdocs?|postdoctoral|post doctoral");
+/**
+ * Research positions. A PhD alone is a degree requirement ("Software Engineer, PhD" is a full-time job for PhD
+ * graduates); it means research only as a doctoral position, fellowship or studentship.
+ */
+const RESEARCH = words("research|researchers?|postdocs?|postdoctoral|post doctoral|fellowships?|studentships?|ph ?d (?:fellows?|positions?|candidates?|students?|programs?|programmes?|scholarships?|projects?)");
+/** Before SCORING_VERSION 4 any "PhD" made a title research. */
+const RESEARCH_BEFORE_4 = words("research|researchers?|ph ?d|postdocs?|postdoctoral|post doctoral");
+const PHD = words("ph ?d");
 const FREELANCE = words("freelance|freelancers?|contractors?|self employed");
 const PART_TIME = words("part ?time");
 const FULL_TIME = words("full ?time|permanent");
@@ -70,15 +77,24 @@ const level = (value: string): "lead" | "senior" | null => LEAD.test(value.repla
  * Intern Programs") is a job about interns, not an internship, so the level wins over "intern" and "co-op".
  */
 export function opportunity(value: unknown): ListingData["opportunity"] {
+  return readOpportunity(value, false);
+}
+/** The type the reader before SCORING_VERSION 4 gave, so stored values it produced can be read again. */
+export function opportunityBefore4(value: unknown): ListingData["opportunity"] {
+  return readOpportunity(value, true);
+}
+function readOpportunity(value: unknown, before4: boolean): ListingData["opportunity"] {
   const normalized = levelWords(value);
   if (!normalized) return null;
   const leveled = level(normalized) !== null;
   if (!leveled && INTERN.test(normalized)) return "internship";
   if (!leveled && CO_OP.test(normalized)) return "co-op";
-  if (RESEARCH.test(normalized)) return "research";
+  if ((before4 ? RESEARCH_BEFORE_4 : RESEARCH).test(normalized)) return "research";
   if (FREELANCE.test(normalized)) return "freelance";
   if (PART_TIME.test(normalized)) return "part-time";
   if (FULL_TIME.test(normalized)) return "full-time";
+  // A job asking for a PhD that names no other type is a full-time role for graduates.
+  if (!before4 && PHD.test(normalized)) return "full-time";
   return TYPE_ONLY[normalized] ?? null;
 }
 /** The experience level named by a level field or a title. An explicit level ("Lead Recruiter, Early Careers") wins over student words. */
@@ -411,7 +427,7 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
   catch { return `manual:${crypto.randomUUID()}`; }
 }
 /** Bump whenever scoreListing or the type and level readers change, so stored matches are rescored at startup (see rescoreMatches). */
-export const SCORING_VERSION = 3;
+export const SCORING_VERSION = 4;
 /**
  * A profile with skills that match none of three or more skills a posting names stays below 80: the posting can still
  * reach the 70 alert line on role, type and place, but never reads as a strong fit for someone missing every skill.

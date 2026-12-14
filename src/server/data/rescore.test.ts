@@ -71,6 +71,30 @@ describe("rescoring after a scoring change", () => {
     expect(match(profile.id, "toast")!.score).toBe(100);
   });
 
+  it("re-types a PhD job the older reader stored as research, but not a research job or one entered by hand", () => {
+    const profile = saveProfile({ ...settings, name: "Research", opportunities: ["internship", "research"] });
+    const source = getDb().prepare("SELECT id FROM sources LIMIT 1").get() as { id: string };
+    addListing("phd", "Software Engineer, PhD, Google Compute Engine Node", "research", null);
+    addListing("dotted", "Software Engineer, Ph.D.", "research", null);
+    addListing("lab", "PhD Position in Robotics", "research", null);
+    addListing("own", "Software Engineer, PhD", "research", null);
+    const origin = getDb().prepare("INSERT INTO origins (source_id, external_id, listing_id, url) VALUES (?, ?, ?, ?)");
+    for (const id of ["phd", "dotted", "lab"]) origin.run(source.id, id, id, "https://example.com/" + id);
+    getDb().prepare("UPDATE workspace SET scoring_version = 3").run();
+    expect(rescoreMatches()).toBe(true);
+    expect(listing("phd")).toEqual({ opportunity: "full-time", experience: null });
+    expect(listing("dotted")).toEqual({ opportunity: "full-time", experience: null });
+    expect(listing("lab")).toEqual({ opportunity: "research", experience: null });
+    expect(listing("own")).toEqual({ opportunity: "research", experience: null });
+    expect(JSON.parse(match(profile.id, "phd")!.reasons)).toContain("opportunity type: no match");
+    // Leave the database as the next test expects it.
+    const ids = ["phd", "dotted", "lab", "own"], marks = ids.map(() => "?").join(",");
+    getDb().prepare(`DELETE FROM matches WHERE listing_id IN (${marks}) OR profile_id = ?`).run(...ids, profile.id);
+    getDb().prepare(`DELETE FROM origins WHERE listing_id IN (${marks})`).run(...ids);
+    getDb().prepare(`DELETE FROM listings WHERE id IN (${marks})`).run(...ids);
+    getDb().prepare("DELETE FROM profiles WHERE id = ?").run(profile.id);
+  });
+
   it("rescores 20,000 listings for three profiles in a few seconds", () => {
     const profiles = [saveProfile({ ...settings, name: "Two", roles: ["SDE"], skills: ["Go", "Java"] }), saveProfile({ ...settings, name: "Three", keywords: ["kafka"],
       season: { term: "summer", year: 2027 } })];

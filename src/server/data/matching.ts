@@ -2,7 +2,7 @@
 import type { ListingData, ProfileData } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { listings, matches, workspace } from "../../db/schema";
-import { experience, opportunity, scoreListing, SCORING_VERSION } from "../../sources";
+import { experience, opportunity, opportunityBefore4, scoreListing, SCORING_VERSION } from "../../sources";
 import { getProfile, listProfiles } from "./profiles";
 import { unpackListing } from "./listings";
 
@@ -53,7 +53,8 @@ function legacyExperience(title: string): ListingData["experience"] {
  * the type and level they chose.
  */
 function repaired(listing: ListingData): Pick<ListingData, "opportunity" | "experience"> | null {
-  const kind = listing.opportunity !== null && listing.opportunity === legacyOpportunity(listing.title) ? opportunity(listing.title) : listing.opportunity;
+  const byTitle = listing.opportunity !== null && (listing.opportunity === legacyOpportunity(listing.title) || listing.opportunity === opportunityBefore4(listing.title));
+  const kind = byTitle ? opportunity(listing.title) : listing.opportunity;
   const level = listing.experience !== null && listing.experience === legacyExperience(listing.title) ? experience(listing.title) : listing.experience;
   return kind === listing.opportunity && level === listing.experience ? null : { opportunity: kind, experience: level };
 }
