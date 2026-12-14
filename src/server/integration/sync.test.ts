@@ -88,3 +88,19 @@ it("queues job emails for new postings only after the first sync, using the prof
   expect(Object.fromEntries(scores.map(s => [s.title, s.score]))).toMatchObject({ "SDE Intern": 0, "SWE, Payments": 50, "Senior SDE": 50 });
   expect(queued()).toEqual(["SWE, Payments"]);
 });
+
+it("treats a lost connection as an outage, not a broken board, and retries those boards once a sync gets through", async () => {
+  const src = setup(); const other = createSource({ provider: "smartrecruiters", slug: "other" });
+  const offline = vi.fn(async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND api.smartrecruiters.com"), { code: "ENOTFOUND" }) }); });
+  await sync(src.id, offline); await sync(other.id, offline);
+  const read = (id: string) => state.shortlistDatabase!.prepare("SELECT last_error, consecutive_failures, backoff_until, failing_since, next_poll_at FROM sources WHERE id=?").get(id) as
+    { last_error: string; consecutive_failures: number; backoff_until: string | null; failing_since: string | null; next_poll_at: string };
+  const down = read(other.id);
+  expect(down.last_error).toMatch(/couldn’t connect to the internet/);
+  expect(down).toMatchObject({ consecutive_failures: 0, backoff_until: null, failing_since: null });
+  expect(Date.parse(down.next_poll_at) - Date.now()).toBeLessThanOrEqual(10 * 60000);
+  // The connection is back: the next successful sync makes the other board due straight away.
+  const back = await syncSource(src.id, smartrecruiters({ listed: [1], total: 1, described: new Set() }));
+  expect(back.status).toBe(200);
+  expect(Date.parse(read(other.id).next_poll_at)).toBeLessThanOrEqual(Date.now());
+});

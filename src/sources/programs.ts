@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { SourceError } from "../contracts/types";
+import { OfflineError, offlineCode, SourceError } from "../contracts/types";
 
 /** Resolves a host name to its addresses; tests pass their own. */
 export type Resolver = (hostname: string) => Promise<string[]>;
@@ -41,7 +41,12 @@ async function checkUrl(url: URL, resolve: Resolver) {
     throw new SourceError("Program pages must be on a public website.");
   }
   let addresses: string[];
-  try { addresses = await resolve(host); } catch { throw new SourceError("The program’s website could not be found. Check the link."); }
+  try { addresses = await resolve(host); } catch (error) {
+    // No DNS at all (EAI_AGAIN) is the connection, not the link. ENOTFOUND is a bad link unless the sync finds the whole network down.
+    const code = offlineCode(error);
+    if (code && code !== "ENOTFOUND") throw new OfflineError(code);
+    throw new SourceError("The program’s website could not be found. Check the link.");
+  }
   if (!addresses.length || addresses.some(privateAddress)) throw new SourceError("Program pages must be on a public website.");
 }
 

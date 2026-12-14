@@ -148,6 +148,21 @@ export class SourceError extends Error {
     super(message);
   }
 }
+/** This computer could not reach the network at all (no DNS, no route), so the provider is not at fault. */
+export class OfflineError extends SourceError {
+  constructor(readonly code: string) { super(`Network unreachable (${code})`); }
+}
+const OFFLINE_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+/** The network error code behind a failed fetch or DNS lookup, when it means there is no connection; otherwise null. */
+export function offlineCode(error: unknown): string | null {
+  for (let value: unknown = error, depth = 0; value && typeof value === "object" && depth < 4; value = (value as { cause?: unknown }).cause, depth++) {
+    const code = (value as { code?: unknown }).code;
+    if (typeof code === "string" && OFFLINE_CODES.has(code)) return code;
+    const inner = (value as { errors?: unknown }).errors;
+    if (Array.isArray(inner)) for (const item of inner) { const found = offlineCode(item); if (found) return found; }
+  }
+  return null;
+}
 /** One alert email as read from a mailbox. Only these fields reach an adapter. */
 export type AlertMessage = Readonly<{ from: string; subject: string; html: string; text: string; receivedAt: string | null }>;
 export interface AdapterContext {

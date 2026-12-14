@@ -1,5 +1,5 @@
 import { locationCountry, structuredCountry } from "../shared/countries";
-import { Candidate, ListingInput, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
+import { Candidate, ListingInput, OfflineError, offlineCode, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
 import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonomy";
 import { alertLinks } from "./email-alerts";
 import { readProgramPage } from "./programs";
@@ -144,6 +144,8 @@ async function request(context: Context, url: URL, headers: Record<string, strin
   } catch (error) {
     if (error instanceof SourceError) throw error;
     if (context.signal.aborted) throw new SourceError("Source request aborted");
+    const offline = offlineCode(error);
+    if (offline) throw new OfflineError(offline);
     throw new SourceError(error instanceof Error ? error.message : "Source request failed");
   } finally { clearTimeout(timer); context.signal.removeEventListener("abort", abort); }
 }

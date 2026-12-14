@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { z } from "zod";
-import { Candidate, SourceError, type SourceConfig } from "../../contracts/types";
+import { Candidate, OfflineError, SourceError, type SourceConfig } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { listings, matches, origins, sources } from "../../db/schema";
 import { alertImportStatus, enqueueListingMatch, enqueueProgramUpdate, LOWEST_ALERT_SCORE, mailboxReader } from "../../notifications";
@@ -90,9 +90,16 @@ export async function syncSource(id: string, fetcher: typeof fetch = fetch, reso
     }
     orm().update(sources).set({ consecutiveFailures: 0, lastSuccessAt: iso(Date.now()), lastError: null, backoffUntil: null, failingSince: null })
       .where(eq(sources.id, id)).run();
+    reconnected();
     const closed = COMPLETE_BOARDS.has(config.provider) && !truncated(signal) ? closeMissing(id, iso(Date.now())) : 0;
     return Response.json({ data: { processed, closed } });
   } catch (error) {
+    if (error instanceof OfflineError) {
+      // Not the source's fault: no backoff, no failure count (boards are removed after repeated failures), just try again soon.
+      const retry = iso(Date.now() + OFFLINE_RETRY);
+      orm().update(sources).set({ nextPollAt: retry, lastError: OFFLINE_ERROR }).where(eq(sources.id, id)).run();
+      return failure("unavailable", OFFLINE_ERROR);
+    }
     const failures = claim.consecutiveFailures + 1;
     const upstreamDelay = error instanceof SourceError && Number.isFinite(error.retryAfterMs) ? error.retryAfterMs ?? 0 : 0;
     const delay = Math.max(interval(config), Math.min(24 * 60 * minute, 2 ** Math.min(failures, 16) * minute), upstreamDelay);
@@ -144,6 +151,16 @@ export function closeMissing(sourceId: string, now: string) {
       OR s.last_attempt_at<=listings.last_seen_at OR s.last_success_at<s.last_attempt_at))`).run(now, sourceId).changes;
 }
 
+export const OFFLINE_ERROR = "Shortlist couldn’t connect to the internet. It will try again in a few minutes.";
+const OFFLINE_RETRY = 10 * minute;
+
+/** A sync just reached the internet, so sources that failed only because the connection was down are due now. */
+function reconnected() {
+  const now = iso(Date.now());
+  orm().update(sources).set({ nextPollAt: now }).where(and(eq(sources.lastError, OFFLINE_ERROR), eq(sources.enabled, true))).run();
+}
+const GENERIC_ERROR = "Sync failed. It will retry automatically; remove the source if it keeps failing.";
+
 export async function syncDueSources() {
   const due = getDb().prepare(`SELECT id FROM sources WHERE enabled = 1 AND next_poll_at <= ?
     AND (backoff_until IS NULL OR backoff_until <= ?) ORDER BY next_poll_at LIMIT 8`);
@@ -164,5 +181,5 @@ export function failureMessage(error: unknown, provider?: Config["provider"]) {
   if (/HTTP 429/.test(text)) return "The provider asked Shortlist to slow down. It will retry automatically.";
   if (/HTTP 5\d\d|aborted|timed? ?out/i.test(text)) return "The provider didn’t respond in time. It will retry automatically.";
   if (/too large/.test(text)) return "This board returned more data than Shortlist accepts. Remove it or try again later.";
-  return "Sync failed. It will retry automatically; remove the source if it keeps failing.";
+  return GENERIC_ERROR;
 }
