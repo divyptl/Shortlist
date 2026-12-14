@@ -67,6 +67,7 @@ export function plainReason(reason: string): string | null {
   const label: Record<string, string> = {
     role: "Role", "opportunity type": "Job type", keywords: "Keywords", "location or remote": "Location", experience: "Experience level",
     company: "Company", pay: "Pay", country: "Country", season: "Season", "resume skills": "Skills",
+    graduation: "Graduation year", degree: "Degree", "years of experience": "Experience required",
   };
   const title = label[name] ?? name;
   if (name === "country" && rest.endsWith(" matched")) return `✓ Country — ${rest.slice(0, -8)}`;

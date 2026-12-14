@@ -19,7 +19,7 @@ describe("watched company list", () => {
 describe("profiles sharing an address", () => {
   const profile = (id: string, name: string, preferences: Partial<ProfileData["preferences"]>): ProfileData => ({
     id, name, createdAt: "2026-01-01T00:00:00.000Z", opportunities: ["internship"], roles: [], keywords: [], locations: [], countries: [], remoteOnly: false,
-    experience: [], companies: [], skills: [], graduationYear: null, minimumPay: null, season: null, resume: null,
+    experience: [], companies: [], skills: [], graduationYear: null, degree: null, minimumPay: null, season: null, resume: null,
     preferences: { ...defaultPreferences("UTC"), email: "me@example.com", ...preferences },
   });
 

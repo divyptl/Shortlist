@@ -98,7 +98,13 @@ The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for
 
 ## Discovery and tracking
 
-Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, country, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills. Check the original posting for qualifications the vocabulary does not cover.
+Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, country, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills.
+
+How the match works:
+
+- **Skills limit the score.** When a job lists three or more skills, the share you have caps its match at 50% plus half that share: 2 of 10 skills stops at 60%, half of them at 75%. Your other preferences can't make a job you have few skills for look like a strong match.
+- **Minimum requirements rule a job out.** Set your **Graduation year** and **Degree** under **What you're looking for**. A job that says who may apply, such as "graduation date in Fall 2027 or Spring 2028", "currently pursuing a PhD", "MS/PhD" in the title or "3+ years of experience", is capped at 49% when you don't qualify, like a job of the wrong type. A job that doesn't say is never ruled out, and **Why this match** notes a requirement it couldn't check until you fill those in.
+- Still read the posting: requirements written in unusual ways, such as a minimum grade, aren't recognized.
 
 Shortlist reads public job board APIs (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee and the feeds below). Employers that only post on their own careers sites, such as Amazon, Google and Microsoft, can't be read automatically; **Search other job sites** at the bottom of Jobs links to their searches, and their job-alert emails can be imported (see [Set up job-alert emails in Gmail](#set-up-job-alert-emails-in-gmail)).
 

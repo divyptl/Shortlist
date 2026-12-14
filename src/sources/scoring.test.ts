@@ -201,7 +201,7 @@ describe("scoring honesty", () => {
     expect(result.reasons).toEqual(expect.arrayContaining(["opportunity type: unknown; half credit", "experience: lead level is above yours; score capped at 49",
       "resume skills: add skills or upload a resume to compare (20 listed)", "role: not set; add roles or skills for sharper matches; score capped at 89"]));
     expect(result.fit).toMatchObject({ met: [], total: 20 });
-    // Type 10 of 20, place 15 of 15, level 0 of 10, skills 7.5 of 15 is 54, capped at 49 for a lead level on a student profile.
+    // Type 10 of 20, place 15 of 15, level 0 of 10, skills 15 of 30 is 53, capped at 49 for a lead level on a student profile.
     expect(result.score).toBe(49);
   });
   it("caps senior and lead titles for a student-only profile below the email line, even with a role and every skill", () => {
@@ -236,8 +236,8 @@ describe("scoring honesty", () => {
   it("keeps the old stored values from reaching 100 without roles or skills", () => {
     const stored = listing({ title: "Principal Software Engineer, International Integrations", opportunity: "internship", experience: "student", requirements: extractRequirements(twenty) });
     const result = scoreListing(profile(), stored);
-    // Type 20, place 15, level 10, skills 7.5 of 60 is 88.
-    expect(result.score).toBe(88);
+    // Type 20, place 15, level 10, skills 15 of 30 is 80 of 100.
+    expect(result.score).toBe(80);
   });
   it("caps a profile with no roles, keywords or skills at 89 even when every check matches", () => {
     const result = scoreListing(profile(), listing());
@@ -250,19 +250,22 @@ describe("scoring honesty", () => {
     const withSkills = profile({ roles: ["SDE"], skills: ["Python", "Go"] });
     const four = listing({ requirements: ["Python", "Go", "Rust", "Java"] });
     const half = scoreListing(withSkills, four);
-    expect(half.reasons).toContain("resume skills: 2 of 4 matched");
-    // Role 30, type 20, place 15, level 10, skills 7.5 of 15.
-    expect(half.score).toBe(Math.round((30 + 20 + 15 + 10 + 7.5) / 90 * 100));
+    // Role 30, type 20, place 15, level 10, skills 15 of 30 is 86, capped at 50 + 50 × 2/4.
+    expect(half.reasons).toContain("resume skills: 2 of 4 matched; score capped at 75");
+    expect(half.score).toBe(75);
     const one = scoreListing(withSkills, listing({ requirements: ["Python", "Rust", "Java", "Scala"] }));
-    expect(one.score).toBe(Math.round((75 + 3.75) / 90 * 100));
+    expect(one.score).toBe(63);
+    // Two of ten: the case where the old weights showed 80%.
+    const ten = ["Python", "Go", "Rust", "Java", "Scala", "Kotlin", "Swift", "Ruby", "Elixir", "Haskell"];
+    expect(scoreListing(withSkills, listing({ requirements: ten })).score).toBe(60);
     expect(scoreListing(withSkills, listing({ requirements: ["Python", "Go"] })).score).toBe(100);
   });
-  it("caps a profile that matches none of three or more listed skills at 79", () => {
+  it("caps a profile that matches none of three or more listed skills at 50, and leaves one or two listed skills uncapped", () => {
     const withSkills = profile({ roles: ["SDE"], skills: ["Python"] });
     const result = scoreListing(withSkills, listing({ requirements: ["Rust", "Java", "Scala"] }));
-    expect(result.reasons).toContain("resume skills: 0 of 3 matched; score capped at 79");
-    expect(result.score).toBe(79);
-    expect(scoreListing(withSkills, listing({ requirements: ["Rust", "Java"] })).score).toBe(Math.round(75 / 90 * 100));
+    expect(result.reasons).toContain("resume skills: 0 of 3 matched; score capped at 50");
+    expect(result.score).toBe(50);
+    expect(scoreListing(withSkills, listing({ requirements: ["Rust", "Java"] })).score).toBe(Math.round(75 / 105 * 100));
   });
   it("uses resume skills and leaves soft skills out", () => {
     const withResume = profile({ roles: ["SDE"], resume: { fileName: "cv.pdf", uploadedAt: "2026-01-01T00:00:00.000Z", skills: ["Go"] } });
@@ -273,7 +276,7 @@ describe("scoring honesty", () => {
   it("gives half credit when a profile has skills and the posting names none", () => {
     const result = scoreListing(profile({ roles: ["SDE"], skills: ["Go"] }), listing());
     expect(result.reasons).toContain("resume skills: unknown; half credit");
-    expect(result.score).toBe(Math.round(82.5 / 90 * 100));
+    expect(result.score).toBe(Math.round(90 / 105 * 100));
   });
   it("leaves skills out when neither side names any", () => {
     const result = scoreListing(profile({ roles: ["SDE"] }), listing());
@@ -284,8 +287,8 @@ describe("scoring honesty", () => {
     const skills = extractRequirements(twenty);
     const result = scoreListing(profile({ roles: ["SDE"], skills: skills.slice(1), companies: ["Acme"], minimumPay: { amount: 1, currency: "USD", period: "year" },
       season: { term: "summer", year: 2027 } }), listing({ title: "Software Engineer Intern, Summer 2027", requirements: skills, pay: { amount: 2, currency: "USD", period: "year" } }));
-    expect(result.reasons).toContain("resume skills: 19 of 20 matched");
-    expect(result.score).toBe(99);
+    expect(result.reasons).toContain("resume skills: 19 of 20 matched; score capped at 98");
+    expect(result.score).toBe(98);
   });
   it("keeps the existing 49 caps", () => {
     expect(scoreListing(profile({ roles: ["SDE"] }), listing({ opportunity: "full-time" })).score).toBe(49);

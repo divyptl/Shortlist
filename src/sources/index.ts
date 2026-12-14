@@ -6,6 +6,7 @@ import { readProgramPage } from "./programs";
 import { seasonLabel, seasonMatch } from "./season";
 import { starters } from "../features/settings/boards";
 import { titleMatches } from "../shared/titles";
+import { degreeLabels, eligibility, graduationLabel, YEARS_LIMIT } from "./eligibility";
 
 type Config = typeof SourceConfig._output;
 type ProfileData = typeof Profile._output;
@@ -427,12 +428,13 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
   catch { return `manual:${crypto.randomUUID()}`; }
 }
 /** Bump whenever scoreListing or the type and level readers change, so stored matches are rescored at startup (see rescoreMatches). */
-export const SCORING_VERSION = 4;
+export const SCORING_VERSION = 5;
 /**
- * A profile with skills that match none of three or more skills a posting names stays below 80: the posting can still
- * reach the 70 alert line on role, type and place, but never reads as a strong fit for someone missing every skill.
+ * When a posting names three or more skills and the profile has skills, the share matched caps the score at
+ * 50 + 50 × share: 2 of 10 stops at 60, half at 75, all of them leaves it uncapped. Role, type and place alone can't make a
+ * posting look like a strong fit for someone who has few of its skills.
  */
-const NO_SKILLS_CAP = 79;
+const skillsCap = (met: number, total: number) => Math.round(50 + 50 * met / total);
 /**
  * A profile with no roles, keywords or skills says nothing about the work itself, so type, place and level alone stop
  * at 89: still above the 70 alert line, never a "90%+" match that suggests the job itself fits.
@@ -481,9 +483,9 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
   ];
   if (profile.season) checks.push(["season", 20, season]);
   // A posting that names a recognized skill is always checked, so a profile without skills never reads as a full match.
-  if (profileSkills.size || requirements.length) checks.push(["resume skills", 15, null]);
+  if (profileSkills.size || requirements.length) checks.push(["resume skills", 30, null]);
   const active = checks.filter(([, weight]) => weight > 0); const total = active.reduce((sum, [, weight]) => sum + weight, 0);
-  const noSkills = profileSkills.size > 0 && requirements.length >= 3 && met.length === 0;
+  const skillCap = profileSkills.size > 0 && requirements.length >= 3 && met.length < requirements.length ? skillsCap(met.length, requirements.length) : null;
   const overLevel = aboveLevel(profile.experience, listing.experience);
   const noRole = !profile.roles.length && !profile.keywords.length && !profileSkills.size;
   let earned = 0; let complete = true; let capped = outsideCountry || (profile.remoteOnly && listing.remote === false); const reasons: string[] = [];
@@ -497,7 +499,7 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
       // Credit in proportion to the skills matched; without profile skills nothing can be compared, so half credit.
       const share = profileSkills.size ? met.length / requirements.length : 0.5;
       earned += weight * share; if (share < 1) complete = false;
-      reasons.push(profileSkills.size ? `resume skills: ${met.length} of ${requirements.length} matched${noSkills ? `; score capped at ${NO_SKILLS_CAP}` : ""}`
+      reasons.push(profileSkills.size ? `resume skills: ${met.length} of ${requirements.length} matched${skillCap !== null ? `; score capped at ${skillCap}` : ""}`
         : `resume skills: add skills or upload a resume to compare (${requirements.length} listed)`);
     }
     else if (match === null) { earned += weight / 2; complete = false; reasons.push(`${name}: unknown; half credit`); }
@@ -511,10 +513,30 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
     reasons[index] = season === true ? `season: matched ${label}` : season === false ? `season: not ${label}; score capped at 49` : `season: ${label} not stated; half credit`;
   }
   if (noRole) reasons.push(`role: not set; add roles or skills for sharper matches; score capped at ${NO_ROLE_CAP}`);
+  // Minimum requirements the posting states. Not meeting one rules the posting out like a wrong job type; one the posting
+  // doesn't state, or the profile can't be checked against, changes nothing.
+  const needs = eligibility(listing);
+  if (needs.graduation) {
+    const range = graduationLabel(needs.graduation);
+    if (profile.graduationYear === null) reasons.push(`graduation: asks for ${range}; add your graduation year to check`);
+    else if (profile.graduationYear >= needs.graduation.from && profile.graduationYear <= needs.graduation.to) reasons.push(`graduation: matched ${range}`);
+    else { capped = true; reasons.push(`graduation: asks for ${range}; you graduate ${profile.graduationYear}; score capped at 49`); }
+  }
+  if (needs.degrees) {
+    const named = needs.degrees.map(degree => degreeLabels[degree]).join(" or ");
+    if (profile.degree === null) reasons.push(`degree: asks for ${named}; add your degree to check`);
+    else if (needs.degrees.includes(profile.degree)) reasons.push(`degree: matched ${degreeLabels[profile.degree]}`);
+    else { capped = true; reasons.push(`degree: asks for ${named}; yours is ${degreeLabels[profile.degree]}; score capped at 49`); }
+  }
+  if (needs.years !== null && profile.experience.length) {
+    const highest = LEVELS[Math.max(...profile.experience.map(level => LEVELS.indexOf(level)))]!;
+    const limit = highest in YEARS_LIMIT ? YEARS_LIMIT[highest as keyof typeof YEARS_LIMIT] : Infinity;
+    if (needs.years >= limit) { capped = true; reasons.push(`years of experience: asks for ${needs.years}+; score capped at 49`); }
+  }
   let score = total ? Math.round(earned / total * 100) : 0;
   // Rounding can lift 99.6 to 100; 100 means every active check fully matched.
   if (!complete) score = Math.min(score, 99);
-  if (noSkills) score = Math.min(score, NO_SKILLS_CAP);
+  if (skillCap !== null) score = Math.min(score, skillCap);
   if (noRole) score = Math.min(score, NO_ROLE_CAP);
   if (capped) score = Math.min(score, 49);
   const fit = { met, missing, total: requirements.length };

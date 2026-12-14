@@ -60,10 +60,10 @@ describe("rescoring after a scoring change", () => {
     expect(JSON.parse(toast.reasons)).toEqual(expect.arrayContaining(["opportunity type: unknown; half credit", "experience: lead level is above yours; score capped at 49",
       "resume skills: add skills or upload a resume to compare (5 listed)"]));
     expect(toast.matchedAt).toBe(old);
-    expect(match(profile.id, "manual")!.score).toBe(88);
+    expect(match(profile.id, "manual")!.score).toBe(80);
     expect(match(profile.id, "closed")!.score).toBe(100);
     // A missing match is filled in, dated from the listing rather than now.
-    expect(match(profile.id, "unmatched")).toMatchObject({ score: 88, matchedAt: old });
+    expect(match(profile.id, "unmatched")).toMatchObject({ score: 80, matchedAt: old });
     expect(getDb().prepare("SELECT count(*) AS n FROM deliveries").get()).toEqual({ n: 0 });
 
     getDb().prepare("UPDATE matches SET score = 100 WHERE listing_id = 'toast'").run();

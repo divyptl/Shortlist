@@ -30,15 +30,18 @@ export function ProfilePage({ profile: initial }: { profile: ProfileData }) {
   const [profile, setProfile] = useState(initial);
   // Bumped when the full editor saves, so the short forms above pick up its values.
   const [revision, setRevision] = useState(0);
+  // Bumped when a short form saves, so the full editor never sends back values from before that save.
+  const [editorRevision, setEditorRevision] = useState(0);
   const saved = (next: ProfileData) => { setProfile(next); router.refresh(); };
+  const savedShort = (next: ProfileData) => { saved(next); setEditorRevision(value => value + 1); };
   return <div className="pf-page">
-    <ResumeCard profile={profile} onSaved={saved} onSkillsSaved={next => { saved(next); setRevision(value => value + 1); }}/>
-    <SearchCard key={"search" + revision} profile={profile} onSaved={saved}/>
-    <AlertsCard key={"alerts" + revision} profile={profile} onSaved={saved}/>
+    <ResumeCard profile={profile} onSaved={saved} onSkillsSaved={savedShort}/>
+    <SearchCard key={"search" + revision} profile={profile} onSaved={savedShort}/>
+    <AlertsCard key={"alerts" + revision} profile={profile} onSaved={savedShort}/>
     <details className="pf-more">
       <summary>All matching preferences</summary>
       <p>Keywords, companies, experience level, pay, reminders and quiet hours.</p>
-      <ProfileEditor key={"editor" + revision} profile={profile} onSaved={next => { saved(next); setRevision(value => value + 1); }}/>
+      <ProfileEditor key={"editor" + editorRevision} profile={profile} onSaved={next => { saved(next); setRevision(value => value + 1); }}/>
     </details>
   </div>;
 }
@@ -131,17 +134,21 @@ function SearchCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
   const [roles, setRoles] = useState(profile.roles.join(", "));
   const [countries, setCountries] = useState(profile.countries);
   const [remoteOnly, setRemoteOnly] = useState(profile.remoteOnly);
+  const [graduation, setGraduation] = useState(profile.graduationYear === null ? "" : String(profile.graduationYear));
+  const [degree, setDegree] = useState<string>(profile.degree ?? "");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!types.length) { setStatus("Choose at least one job type."); return; }
+    if (graduation.trim() && !wholeNumber(graduation, 1900, 2200)) { setStatus("Enter your graduation year as four digits, such as 2028."); return; }
     const [term, year] = season.split("-");
     const target: SeasonData | null = term && year ? { term: term as SeasonData["term"], year: Number(year) } : null;
     setBusy(true); setStatus("");
     try {
       const next = await api<ProfileData>(`/api/profiles/${profile.id}`, { method: "PUT", body: JSON.stringify({
         ...toInput(profile), season: target, opportunities: types, countries, remoteOnly,
+        graduationYear: graduation.trim() ? Number(graduation) : null, degree: degree || null,
         roles: roles.split(/[,\n]/).map(role => role.trim()).filter(Boolean).slice(0, 100),
       }) });
       onSaved(next); setStatus("Saved. Job matches are updated.");
@@ -155,6 +162,10 @@ function SearchCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
         <option value="">Any season</option>{seasonOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select></Field>
       <Field label="Roles" hint="Separate with commas, such as Software Engineer, Data Scientist."><input value={roles} onChange={event => setRoles(event.target.value)}/></Field>
+      <Field label="Graduation year" hint="Jobs for students graduating in other years rank lower."><input inputMode="numeric" maxLength={4} placeholder="2028" value={graduation} onChange={event => setGraduation(event.target.value)}/></Field>
+      <Field label="Degree" hint="Jobs that ask for a different degree, such as a PhD, rank lower."><select value={degree} onChange={event => setDegree(event.target.value)}>
+        <option value="">Not set</option><option value="bachelor">Bachelor’s</option><option value="master">Master’s</option><option value="phd">PhD</option>
+      </select></Field>
     </div>
     <fieldset className="pf-types"><legend>Job types</legend>
       {Opportunity.options.map(type => <label key={type}><input type="checkbox" checked={types.includes(type)}

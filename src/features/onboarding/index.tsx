@@ -96,12 +96,13 @@ function EditorForm({ profile, onSaved }: Props) {
     }));
     const amount = optionalNumber(text(data, 'amount'));
     const graduationYear = optionalNumber(text(data, 'graduationYear'));
+    const degree = text(data, 'degree') || null;
     const start = text(data, 'start');
     const end = text(data, 'end');
     const [term, year] = season.split('-');
     const input = ProfileInput.safeParse({
       ...lists, name, season: term && year ? { term, year: Number(year) } : null, countries, opportunities: selected, experience: data.getAll('experience'),
-      skills: String(data.get('skills') ?? '').split(/\r?\n/).map(skill => skill.trim()).filter(Boolean), graduationYear,
+      skills: String(data.get('skills') ?? '').split(/\r?\n/).map(skill => skill.trim()).filter(Boolean), graduationYear, degree,
       remoteOnly: data.has('remoteOnly'),
       minimumPay: amount === null ? null : { amount, currency: text(data, 'currency').toUpperCase(), period: text(data, 'period') },
       // Starts from the saved preferences so fields edited elsewhere, such as the email filters, are kept.
@@ -202,6 +203,9 @@ function EditorForm({ profile, onSaved }: Props) {
           ))}
           <Field label="Skills" hint="Enter one per line. Use skill names such as Python, React, or SQL."><textarea name="skills" rows={4} value={skillsText} onChange={event => setSkillsText(event.target.value)} /></Field>
           <Field label="Expected graduation year" hint="Optional. Leave blank if this does not apply."><input name="graduationYear" type="number" min="1900" max="2200" step="1" defaultValue={profile?.graduationYear ?? ''} /></Field>
+          <Field label="Degree" hint="The degree you're studying for or have. Jobs that ask for another rank lower."><select name="degree" defaultValue={profile?.degree ?? ''}>
+            <option value="">Not set</option><option value="bachelor">Bachelor’s</option><option value="master">Master’s</option><option value="phd">PhD</option>
+          </select></Field>
         </div>
         {!profile && <Field label="Resume" hint="Optional. PDF, Word (.docx) or text. Shortlist keeps only the skills it finds and discards the file.">
           <input type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"

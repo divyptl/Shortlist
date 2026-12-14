@@ -54,7 +54,9 @@ export const Resume = z.strictObject({ fileName: label, uploadedAt: Instant, ski
 export const ProfileInput = z.strictObject({
   name: label, opportunities: z.array(Opportunity).min(1).max(6).refine(v => new Set(v).size === v.length),
   roles: labels, keywords: labels, locations: labels, countries: z.array(Country).max(countryCodes.length).refine(codes => new Set(codes).size === codes.length).default([]), remoteOnly: z.boolean(),
-  experience: z.array(Experience).max(5), companies: labels, skills: labels.default([]), graduationYear: z.int().min(1900).max(2200).nullable().default(null), minimumPay: Money.nullable(),
+  experience: z.array(Experience).max(5), companies: labels, skills: labels.default([]), graduationYear: z.int().min(1900).max(2200).nullable().default(null),
+  /** The degree you are pursuing or hold, checked against what a posting asks for. */
+  degree: z.enum(["bachelor", "master", "phd"]).nullable().default(null), minimumPay: Money.nullable(),
   preferences: Preferences,
   season: Season.nullable().default(null),
   resume: Resume.nullable().default(null),
