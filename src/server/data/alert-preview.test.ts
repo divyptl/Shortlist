@@ -14,7 +14,7 @@ function seed() {
     roles: [], keywords: [], locations: [], companies: [], experience: [], minimumPay: null, remoteOnly: false });
   const db = state.shortlistDatabase!, recent = new Date(Date.now() - day).toISOString();
   db.exec("DELETE FROM matches");
-  for (const [id, title, score] of [["a", "SDE Intern", 75], ["b", "Senior Software Engineer", 90], ["c", "Data Analyst", 60]] as const) {
+  for (const [id, title, score] of [["a", "SDE Intern", 75], ["b", "Senior Software Engineer", 90], ["c", "Data Analyst Intern", 60]] as const) {
     db.prepare("INSERT INTO listings(id,canonical_key,title,company,description,first_seen_at,last_seen_at) VALUES(?,?,?,'Acme','',?,?)").run(id, id, title, recent, recent);
     db.prepare("INSERT INTO matches(profile_id,listing_id,score,reasons,matched_at,sort_at) VALUES(?,?,?,'[]',?,?)").run(p.id, id, score, recent, recent);
   }
@@ -25,7 +25,8 @@ const get = (id: string, query = "") => alertPreviewGet(new Request(`http://127.
 describe("alert preview endpoint", () => {
   it("counts recent matches the filters would email", async () => {
     const id = seed();
-    expect((await (await get(id)).json()).data).toEqual({ days: 7, matching: 3, emailed: 2, examples: ["Senior Software Engineer", "SDE Intern"] });
+    expect((await (await get(id)).json()).data).toEqual({ days: 7, matching: 3, emailed: 1, examples: ["SDE Intern"] });
+    expect((await (await get(id, "minScore=50")).json()).data).toMatchObject({ emailed: 2, examples: ["SDE Intern", "Data Analyst Intern"] });
     const filtered = await get(id, "titles=SDE&titles=%20&exclude=Senior&minScore=60");
     expect(filtered.headers.get("cache-control")).toBe("no-store");
     expect((await filtered.json()).data).toEqual({ days: 7, matching: 3, emailed: 1, examples: ["SDE Intern"] });

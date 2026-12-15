@@ -9,6 +9,9 @@ import { beforeSlot, DAY, digestDate, eventWindow, local, monthSlot, nextPermitt
 import { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor, watchAllowed } from "./alerts";
 export { alertAllowed, alertSettings, alertTitleAllowed, LOWEST_ALERT_SCORE, topFloor, watchAllowed, watchedCompany, WATCH_MIN_SCORE } from "./alerts";
 import { registerCompanyKey, visibleSql } from "../server/data/visibility";
+import { companyKey } from "../shared/company-key";
+import { titleWords } from "../shared/titles";
+import { opportunity } from "../sources";
 export { renderCalendar } from "./calendar";
 export { alertImportStatus, mailboxReader } from "./imap";
 
@@ -40,6 +43,23 @@ function skilled(row: ProfileRow) {
   const s = JSON.parse(row.settings) as Partial<ProfileData>;
   return !!(s.skills?.length || s.resume?.skills.length);
 }
+/**
+ * Whether a listing is a type the profile looks for, the rule for every job email. Scoring gives a posting that states no
+ * type half credit, which is right for browsing but not for an inbox: an internship says so, so a posting whose type and
+ * title name none is an ordinary job and is emailed only to profiles open to full-time work.
+ */
+function wantsType(row: ProfileRow, l: { title: string; opportunity: string | null }) {
+  const wanted = (JSON.parse(row.settings) as Partial<ProfileData>).opportunities as string[] | undefined;
+  return !wanted?.length || wanted.includes(l.opportunity ?? opportunity(l.title) ?? "full-time");
+}
+/** The same company, title and place is one posting to the reader, even when a feed lists it under several ids. */
+const postingKey = (l: { title: string; company: string; location: string | null }) =>
+  JSON.stringify([companyKey(l.company), titleWords(l.title), titleWords(l.location ?? "")]);
+/** The first of each posting, in order. */
+function distinct<T>(items: T[], key: (item: T) => string) {
+  const seen = new Set<string>();
+  return items.filter(item => !seen.has(key(item)) && seen.add(key(item)));
+}
 function profile(db: DB, id: string) {
   return db.prepare("SELECT * FROM profiles WHERE id=?").get(id) as ProfileRow | undefined;
 }
@@ -53,16 +73,16 @@ function queue(db: DB, pid: string, kind: string, payload: Payload, due: string)
  * Queues emails for a newly found listing the profile has not hidden. A posting at a watched company queues a 'watch'
  * email, sent at once whatever the frequency; one passing the email filters queues a 'listing' email for the instant
  * email or the digest. Both are queued even with instant emails, so a switch to a digest before sending still lists the
- * posting; sent together they make one email (see batch). Everything is checked again at send time.
+ * posting; everything pending is sent as one email (see batch). Everything is checked again at send time.
  */
 export function enqueueListingMatch(db: DB, profileId: string, listingId: string, matchedAt: string) {
   const row = profile(db, profileId);
   if (!row || !prefs(row).email) return;
   const p = prefs(row);
-  const l = registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,m.score FROM listings l JOIN matches m ON m.listing_id=l.id
+  const l = registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,l.opportunity,m.score FROM listings l JOIN matches m ON m.listing_id=l.id
     WHERE m.profile_id=? AND l.id=? AND ${visibleSql("m.profile_id", "l")}`)
-    .get(profileId, listingId) as { id: string; title: string; company: string; score: number } | undefined;
-  if (!l) return;
+    .get(profileId, listingId) as { id: string; title: string; company: string; opportunity: string | null; score: number } | undefined;
+  if (!l || !wantsType(row, l)) return;
   const watch = watchAllowed(p, l, l.score);
   if (watch) queue(db, profileId, "watch", { subject: listingId, occurrence: matchedAt }, matchedAt);
   if (alertAllowed(p, l, l.score)) queue(db, profileId, "listing", { subject: listingId, occurrence: matchedAt }, matchedAt);
@@ -186,16 +206,31 @@ function listingLabel(l: Listed, hasSkills: boolean) {
   return l.title + " at " + l.company + (l.location ? " · " + l.location : "") + " · " + l.score + "% match" + skills;
 }
 
-type Open = Listed & { id: string; sort_at: string };
-const openMatch = `SELECT l.id,l.title,l.company,l.location,l.url,m.score,m.fit,m.sort_at FROM listings l JOIN matches m ON m.listing_id=l.id
+type Open = Listed & { id: string; opportunity: string | null; sort_at: string };
+const openMatch = `SELECT l.id,l.title,l.company,l.location,l.opportunity,l.url,m.score,m.fit,m.sort_at FROM listings l JOIN matches m ON m.listing_id=l.id
   WHERE m.profile_id=? AND l.id=? AND l.closed_at IS NULL AND ${visibleSql("m.profile_id", "l")}`;
-/** Open matched listings, not hidden, that pass the email filters now, best score first, then newest. */
-function emailable(db: DB, pid: string, ids: string[], p: Prefs) {
-  const get = registerCompanyKey(db).prepare(openMatch);
-  return [...new Set(ids)].flatMap(id => {
-    const l = get.get(pid, id) as Open | undefined;
-    return l && alertAllowed(p, l, l.score) ? [l] : [];
-  }).sort((a, b) => b.score - a.score || b.sort_at.localeCompare(a.sort_at) || a.id.localeCompare(b.id));
+/** Open matched listings, not hidden or emailed before, of a wanted type that pass the email filters now, best score first, then newest. */
+function emailable(db: DB, holder: ProfileRow, ids: string[], now: string) {
+  const get = registerCompanyKey(db).prepare(openMatch), p = prefs(holder);
+  return distinct([...new Set(ids)].flatMap(id => {
+    const l = get.get(holder.id, id) as Open | undefined;
+    return l && wantsType(holder, l) && alertAllowed(p, l, l.score) && !repost(db, holder.id, l, ["listing"], ids, now) ? [l] : [];
+  }).sort((a, b) => b.score - a.score || b.sort_at.localeCompare(a.sort_at) || a.id.localeCompare(b.id)), postingKey);
+}
+
+const REPOST_DAYS = 30;
+/**
+ * Whether the same posting under another id was already emailed to the profile in the last month. `kinds` are the
+ * deliveries that count, and `own` the listings of the email being written, which never count against each other.
+ */
+function repost(db: DB, pid: string, l: Open, kinds: string[], own: string[], now: string) {
+  const sent = registerCompanyKey(db).prepare(`SELECT o.title,o.company,o.location FROM deliveries d JOIN listings o ON o.id=json_extract(d.payload,'$.subject')
+    WHERE d.profile_id=? AND d.kind IN (SELECT value FROM json_each(?)) AND d.sent_at>?
+    AND (d.last_error IS NULL OR d.last_error='Included in digest' OR d.last_error LIKE 'Combined with %')
+    AND o.id<>? AND o.id NOT IN (SELECT value FROM json_each(?)) AND company_key(o.company)=?`)
+    .all(pid, JSON.stringify(kinds), new Date(Date.parse(now) - REPOST_DAYS * DAY).toISOString(), l.id, JSON.stringify(own), companyKey(l.company)) as Open[];
+  const key = postingKey(l);
+  return sent.some(other => postingKey(other) === key);
 }
 
 function listingItem(db: DB, l: Open, hasSkills: boolean) {
@@ -210,23 +245,24 @@ function listingItem(db: DB, l: Open, hasSkills: boolean) {
 
 /**
  * Up to ten open, untracked, unhidden listings first seen this week, scoring at least the top floor (50%, or a raised
- * email minimum) and passing the title filters. Listings already sent in an earlier top-matches email sort
+ * email minimum), of a wanted type and passing the title filters. Listings already sent in an earlier top-matches email sort
  * after unsent ones, so repeats only fill the list. The chosen ids are written to the delivery so later
  * emails can tell what was sent.
  */
-function topEntries(db: DB, r: Row, now: string, p: Prefs, hasSkills: boolean): Entry[] {
+function topEntries(db: DB, r: Row, now: string, holder: ProfileRow, hasSkills: boolean): Entry[] {
+  const p = prefs(holder);
   const ms = Date.parse(now), week = new Date(ms - 7 * DAY).toISOString(), day = new Date(ms - DAY).toISOString();
-  const rows = (registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,l.location,m.score,m.fit,l.first_seen_at AS seen,
+  const rows = distinct((registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,l.location,l.opportunity,m.score,m.fit,l.first_seen_at AS seen,
     coalesce(l.url,(SELECT o.url FROM origins o WHERE o.listing_id=l.id ORDER BY o.url LIMIT 1)) AS url
     FROM matches m JOIN listings l ON l.id=m.listing_id WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>?
     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.profile_id=m.profile_id AND a.listing_id=l.id)
     AND ${visibleSql("m.profile_id", "l")}
     ORDER BY l.id IN (SELECT j.value FROM deliveries d, json_each(d.payload,'$.listings') j WHERE d.profile_id=m.profile_id
       AND d.kind='top' AND d.id<>? AND d.sent_at IS NOT NULL AND (d.last_error IS NULL OR d.last_error LIKE 'Combined with %')), m.score DESC, m.sort_at DESC, l.id`)
-    .all(r.profile_id, topFloor(p), week, r.id) as (Listed & { id: string; seen: string })[])
-    .filter(l => alertTitleAllowed(p, l.title)).slice(0, 10);
+    .all(r.profile_id, topFloor(p), week, r.id) as (Listed & { id: string; opportunity: string | null; seen: string })[])
+    .filter(l => wantsType(holder, l) && alertTitleAllowed(p, l.title)), postingKey).slice(0, 10);
   db.prepare("UPDATE deliveries SET payload=json_set(payload,'$.listings',json(?)) WHERE id=?").run(JSON.stringify(rows.map(l => l.id)), r.id);
-  return rows.map(l => ({ id: l.id, score: l.score, items: [{ label: (l.seen > day ? "New · " : "") + listingLabel(l, hasSkills), url: l.url }] }));
+  return rows.map(l => ({ id: postingKey(l), score: l.score, items: [{ label: (l.seen > day ? "New · " : "") + listingLabel(l, hasSkills), url: l.url }] }));
 }
 
 /**
@@ -235,10 +271,11 @@ function topEntries(db: DB, r: Row, now: string, p: Prefs, hasSkills: boolean): 
  */
 export function alertPreview(db: DB, profileId: string, filters: Parameters<typeof alertAllowed>[0], now = new Date()) {
   const days = 7, since = new Date(now.getTime() - days * DAY).toISOString();
-  const rows = (registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,m.score FROM matches m JOIN listings l ON l.id=m.listing_id
+  const row = profile(db, profileId);
+  const rows = (registerCompanyKey(db).prepare(`SELECT l.id,l.title,l.company,l.location,l.opportunity,m.score FROM matches m JOIN listings l ON l.id=m.listing_id
     WHERE m.profile_id=? AND m.score>=? AND l.closed_at IS NULL AND l.first_seen_at>? AND ${visibleSql("m.profile_id", "l")} ORDER BY m.score DESC, m.sort_at DESC, l.id`)
-    .all(profileId, LOWEST_ALERT_SCORE, since) as { id: string; title: string; company: string; score: number }[]);
-  const passing = rows.filter(l => alertAllowed(filters, l, l.score));
+    .all(profileId, LOWEST_ALERT_SCORE, since) as { id: string; title: string; company: string; location: string | null; opportunity: string | null; score: number }[]);
+  const passing = distinct(rows.filter(l => (!row || wantsType(row, l)) && alertAllowed(filters, l, l.score)), postingKey);
   return { days, matching: rows.length, emailed: passing.length, examples: [...new Set(passing.map(l => l.title))].slice(0, 5) };
 }
 
@@ -307,9 +344,11 @@ function reminder(db: DB, r: Row, p: Prefs, now: string): Notice | null {
   return null;
 }
 
+/** `id` is the postingKey, so one posting listed twice is one entry. */
 type Entry = { id: string; score: number; items: Item[] };
-/** One profile's part of an email. `lead` comes first; `entries` are listings, at most `limit` shown. `primary` sections set the subject. */
-type Section = { pid: string; name: string; subject: string; primary: boolean; lead: Item[]; entries: Entry[]; limit: number };
+/** One profile's part of an email. `lead` comes first; `entries` are listings, at most `limit` shown. `primary` sections set the subject;
+ * a `single` subject names one listing, so it changes when the email holds more. */
+type Section = { pid: string; name: string; subject: string; primary: boolean; single?: boolean; lead: Item[]; entries: Entry[]; limit: number };
 
 /** Whether a watch email about the listing already went to the profile, so a later instant email would repeat it. */
 function watchSent(db: DB, pid: string, listingId: string) {
@@ -323,7 +362,7 @@ function section(db: DB, r: Row, holder: ProfileRow, now: string): Section | nul
   const base = { pid, name: profileName(holder), primary: false, lead: [] as Item[], entries: [] as Entry[], limit: Infinity };
   if (r.kind === "top") {
     // Only today's slot is sent, so days queued while mail was down do not arrive as a burst.
-    const entries = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topEntries(db, r, now, p, skills) : [];
+    const entries = p.dailyTopMatches && data.occurrence === digestDate(now, p.timezone, false) ? topEntries(db, r, now, holder, skills) : [];
     return entries.length ? { ...base, subject: "Your top matches today", entries } : null;
   }
   if (r.kind === "report") {
@@ -352,20 +391,20 @@ function section(db: DB, r: Row, holder: ProfileRow, now: string): Section | nul
   }
   if (r.kind === "listing" || r.kind === "watch") {
     const l = registerCompanyKey(db).prepare(openMatch).get(pid, data.subject) as Open | undefined;
-    if (!l) return null;
+    if (!l || !wantsType(holder, l) || repost(db, pid, l, ["listing", "watch"], [], now)) return null;
     const watch = r.kind === "watch" && watchAllowed(p, l, l.score);
     // A watch email whose company is no longer watched still goes out as the instant email it replaced.
     const listed = alertAllowed(p, l, l.score) && (r.kind === "listing" ? !watchSent(db, pid, l.id) : p.frequency === "instant");
     if (!watch && !listed) return null;
-    return { ...base, primary: watch, subject: watch ? "New at " + l.company + ": " + l.title : "New posting: " + l.title + " at " + l.company,
-      entries: [{ id: l.id, score: l.score, items: listingItem(db, l, skills) }] };
+    return { ...base, primary: watch, single: true, limit: alertSettings(p).maxItems, subject: watch ? "New at " + l.company + ": " + l.title : "New posting: " + l.title + " at " + l.company,
+      entries: [{ id: postingKey(l), score: l.score, items: listingItem(db, l, skills) }] };
   }
   const summary = !!data.summary && reportFrequency(p) === "weekly";
-  const found = emailable(db, pid, data.listings ?? [], p);
+  const found = emailable(db, holder, data.listings ?? [], now);
   const lead = summary ? summaryItems(db, pid, now, p) : [];
   if (!found.length && !lead.length) return null;
   return { ...base, primary: summary, subject: summary ? "Your weekly Shortlist summary" : "New postings that match you", lead,
-    entries: found.map(l => ({ id: l.id, score: l.score, items: listingItem(db, l, skills) })),
+    entries: found.map(l => ({ id: postingKey(l), score: l.score, items: listingItem(db, l, skills) })),
     limit: r.kind === "digest" ? alertSettings(p).maxItems : Infinity };
 }
 
@@ -379,12 +418,14 @@ function compose(sections: Section[]): Notice | null {
   for (const s of sections) {
     const merged = byProfile.get(s.pid);
     if (!merged) { byProfile.set(s.pid, { ...s }); continue; }
-    // A watch and an instant email for the same listing and profile.
+    // A watch and an instant email for the same listing and profile, or one posting listed twice.
     const known = new Set(merged.entries.map(e => e.id));
     byProfile.set(s.pid, { ...merged, primary: merged.primary || s.primary, subject: merged.primary || !s.primary ? merged.subject : s.subject,
       lead: [...merged.lead, ...s.lead], entries: [...merged.entries, ...s.entries.filter(e => !known.has(e.id))] });
   }
   const profiles = [...byProfile.values()];
+  // Stable, so with equal scores the watched company's posting stays first.
+  for (const s of profiles) if (s.single) s.entries = [...s.entries].sort((a, b) => b.score - a.score);
   const owner = new Map<string, { section: Section; score: number }>();
   for (const s of profiles) for (const e of s.entries) {
     const current = owner.get(e.id);
@@ -401,16 +442,17 @@ function compose(sections: Section[]): Notice | null {
     return items.length ? [{ name: s.name, items }] : [];
   });
   if (!parts.length) return null;
-  return { subject: (profiles.find(s => s.primary) ?? profiles[0]!).subject,
+  const lead = profiles.find(s => s.primary) ?? profiles[0]!, extra = owner.size - 1;
+  return { subject: !lead.single || !extra ? lead.subject : lead.primary ? lead.subject + " and " + extra + " more" : owner.size + " new postings that match you",
     items: parts.length === 1 ? parts[0]!.items : parts.flatMap(part => [{ label: part.name, heading: true }, ...part.items]) };
 }
 
-/** Kinds a combined email merges, and the payload field naming the slot they share. */
-const combinable: Record<string, { kinds: string[]; slot: "occurrence" | "subject" }> = {
+/** Kinds a combined email merges, and the payload field naming the slot they share; null merges everything pending. */
+const combinable: Record<string, { kinds: string[]; slot: "occurrence" | null }> = {
   digest: { kinds: ["digest"], slot: "occurrence" }, top: { kinds: ["top"], slot: "occurrence" },
   summary: { kinds: ["summary"], slot: "occurrence" }, report: { kinds: ["report"], slot: "occurrence" },
   program: { kinds: ["program"], slot: "occurrence" }, deadline: { kinds: ["deadline"], slot: "occurrence" },
-  listing: { kinds: ["listing", "watch"], slot: "subject" }, watch: { kinds: ["listing", "watch"], slot: "subject" },
+  listing: { kinds: ["listing", "watch"], slot: null }, watch: { kinds: ["listing", "watch"], slot: null },
 };
 
 /** Profiles share emails when they send to the same address on the same schedule: time zone, frequency and quiet hours. */
@@ -428,16 +470,16 @@ function members(db: DB, holder: ProfileRow) {
 /**
  * The deliveries sent together with `row`, worked out at send time so profile edits since queueing count: pending rows of
  * the same slot for the profiles in its group, ordered by profile age. The first is sent; the rest are folded into it.
- * A profile's own watch and instant emails for one listing are always sent together, as the watch email.
+ * Watch and instant emails have no slot: all that are pending go out as one email, so a sync that finds ten jobs sends one.
  */
 function batch(db: DB, row: Row, holder: ProfileRow, now: string) {
   const spec = combinable[row.kind];
   if (!spec) return [{ row, holder }];
   const group = members(db, holder), order = new Map(group.map((g, i) => [g.id, i]));
   const rows = db.prepare(`SELECT d.* FROM deliveries d JOIN profiles p ON p.id=d.profile_id WHERE ${pending}
-    AND d.profile_id IN (SELECT value FROM json_each(?)) AND d.kind IN (SELECT value FROM json_each(?)) AND json_extract(d.payload,?)=?
+    AND d.profile_id IN (SELECT value FROM json_each(?)) AND d.kind IN (SELECT value FROM json_each(?)) AND (? IS NULL OR json_extract(d.payload,'$.occurrence')=?)
     AND (d.kind<>'listing' OR json_extract(p.settings,'$.preferences.frequency')='instant')`)
-    .all(now, JSON.stringify(group.map(g => g.id)), JSON.stringify(spec.kinds), "$." + spec.slot, (JSON.parse(row.payload) as Payload)[spec.slot]) as Row[];
+    .all(now, JSON.stringify(group.map(g => g.id)), JSON.stringify(spec.kinds), spec.slot, (JSON.parse(row.payload) as Payload).occurrence) as Row[];
   if (!rows.some(r => r.id === row.id)) rows.push(row);
   return rows.sort((a, b) => order.get(a.profile_id)! - order.get(b.profile_id)! || b.kind.localeCompare(a.kind) || a.id.localeCompare(b.id))
     .map(r => ({ row: r, holder: group[order.get(r.profile_id)!]! }));
@@ -506,7 +548,14 @@ function claim(db: DB, owner: string, now: string) {
       ORDER BY due_at,d.id LIMIT 1`).get(now, now) as Row | undefined;
     if (!row) return;
     const holder = profile(db, row.profile_id)!, p = prefs(holder);
-    const rows = p.email ? batch(db, row, holder, now) : [{ row, holder }];
+    let rows = p.email ? batch(db, row, holder, now) : [{ row, holder }];
+    if (p.email && (row.kind === "listing" || row.kind === "watch")) {
+      // Only postings the email really lists count as sent, so the others never hide a later repost.
+      const listed = rows.filter(r => section(db, r.row, r.holder, now)), skip = db.prepare("UPDATE deliveries SET sent_at=?,last_error='No longer eligible',claimed_by=NULL,claimed_until=NULL WHERE id=?");
+      for (const r of rows) if (!listed.includes(r)) skip.run(now, r.row.id);
+      if (!listed.length) return { skipped: true } as const;
+      rows = listed;
+    }
     const each = (sql: string, ...values: unknown[]) => { const statement = db.prepare(sql); for (const r of rows) statement.run(...values, r.row.id); };
     const content = p.email && notice(db, rows, now);
     if (!content || !p.email) {

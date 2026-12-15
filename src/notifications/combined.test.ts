@@ -389,3 +389,89 @@ describe("activity report", () => {
       "# P", "3 applications · 2 responses (67% heard back) · 1 interview · 0 offers", "# Q", "0 applications · 0 responses · 0 interviews · 0 offers"]);
   });
 });
+
+describe("which postings are emailed, and how often", () => {
+  const instant = { frequency: "instant" };
+  function add(db: Database.Database, id: string, title: string, company: string, opportunity: string | null, score = 74, pid = "p", at = seen) {
+    addListing(db, id, title, company, at);
+    db.prepare("UPDATE listings SET opportunity=?,location='India' WHERE id=?").run(opportunity, id);
+    match(db, pid, id, score, at);
+    enqueueListingMatch(db, pid, id, at);
+  }
+  const looksFor = (db: Database.Database, ...types: string[]) =>
+    db.prepare("UPDATE profiles SET settings=json_set(settings,'$.opportunities',json(?))").run(JSON.stringify(types));
+  const at = (minutes: number) => () => new Date(Date.parse(tuesday) + minutes * 60_000);
+
+  it("never emails a student jobs that state no type, but does when the title names one", async () => {
+    const db = setup(), send = sender();
+    addProfile(db, "p", { ...instant, watchCompanies: ["Google"] }); looksFor(db, "internship", "research");
+    add(db, "1", "Custom Software Engineer", "Tekwissen India", null);
+    add(db, "2", "VB.net Developer", "TRS Forms & Services Pvt Ltd", null);
+    add(db, "3", "Software Engineer", "Google", null, 90);
+    add(db, "4", "Data Analyst", "Acme", "full-time", 90);
+    expect(rows(db, "listing")).toEqual([]);
+    expect(rows(db, "watch")).toEqual([]);
+    add(db, "5", "Software Engineer Intern", "Acme", null);
+    await tick(db, "w", at(0), send);
+    expect(send.mock.calls.map(call => call[2].subject)).toEqual(["New posting: Software Engineer Intern at Acme"]);
+  });
+
+  it("treats a job with no stated type as full-time for profiles open to it", async () => {
+    const db = setup(), send = sender();
+    addProfile(db, "p", instant); looksFor(db, "full-time");
+    add(db, "1", "Custom Software Engineer", "Tekwissen India", null);
+    await tick(db, "w", at(0), send);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops unwanted types already waiting, from instant emails, digests and top matches", async () => {
+    for (const changes of [instant, { dailyTopMatches: true }]) {
+      const db = setup(), send = sender();
+      addProfile(db, "p", changes);
+      add(db, "1", "Custom Software Engineer", "Tekwissen India", null);
+      expect(rows(db, "listing")).toHaveLength(1);
+      looksFor(db, "internship");
+      await tick(db, "w", at(0), send);
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it("bundles instant emails and lists a posting with two ids once", async () => {
+    const db = setup(), send = sender();
+    addProfile(db, "p", instant); looksFor(db, "internship");
+    add(db, "1", "SDE Intern", "Tekwissen India", "internship", 74);
+    add(db, "2", "SDE Intern", "Tekwissen India Pvt Ltd", "internship", 74);
+    add(db, "3", "ML Intern", "Acme", "internship", 88);
+    await tick(db, "w", at(0), send);
+    expect(send).toHaveBeenCalledTimes(1);
+    const mail = send.mock.calls[0]![2];
+    expect(mail.subject).toBe("2 new postings that match you");
+    expect(mail.items.map(item => item.label.split(" at ")[0])).toEqual(["ML Intern", "SDE Intern"]);
+    await tick(db, "w", at(1), send);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not email a repost within a month, in instant emails or digests, and does after", async () => {
+    for (const changes of [instant, {}]) {
+      const db = setup(), send = sender();
+      addProfile(db, "p", changes); looksFor(db, "internship");
+      add(db, "1", "SDE Intern", "Acme", "internship");
+      await tick(db, "w", at(0), send);
+      add(db, "2", "SDE Intern", "Acme", "internship", 74, "p", "2026-12-08T12:00:00.000Z");
+      await tick(db, "w", at(2 * 1440), send);
+      expect(send).toHaveBeenCalledTimes(1);
+      add(db, "3", "SDE Intern", "Acme", "internship", 74, "p", "2027-01-20T12:00:00.000Z");
+      await tick(db, "w", at(45 * 1440), send);
+      expect(send).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("names the watched company and counts the rest", async () => {
+    const db = setup(), send = sender();
+    addProfile(db, "p", { ...instant, watchCompanies: ["Google"] }); looksFor(db, "internship");
+    add(db, "1", "SDE Intern", "Google", "internship", 74);
+    add(db, "2", "ML Intern", "Acme", "internship", 88);
+    await tick(db, "w", at(0), send);
+    expect(send.mock.calls.map(call => call[2].subject)).toEqual(["New at Google: SDE Intern and 1 more"]);
+  });
+});
