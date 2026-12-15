@@ -38,5 +38,5 @@ it("warns when the chosen port is taken", async () => {
 it("explains a missing template", () => {
   const lines: string[] = [];
   expect(setup(folder(), line => lines.push(line))).toBe("missing-template");
-  expect(lines[0]).toContain("Run this from the shortlist-tracker folder");
+  expect(lines[0]).toContain("Run this from the Shortlist folder");
 });

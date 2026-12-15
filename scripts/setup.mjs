@@ -13,7 +13,7 @@ export function setup(root, log = console.log) {
     outcome = "kept";
     log(".env already exists. Leaving it unchanged.");
   } else if (!existsSync(template)) {
-    log("Could not find .env.example. Run this from the shortlist-tracker folder.");
+    log("Could not find .env.example. Run this from the Shortlist folder.");
     return "missing-template";
   } else {
     try {

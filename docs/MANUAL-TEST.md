@@ -30,14 +30,14 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 5. Send test again. Expect "Accepted by Gmail for <your address>. Check inbox and spam." Confirm the message arrived and has readable text and HTML parts. Last test shows Accepted.
 6. Remove the recipient from the profile and save. Recipient shows "Not set" and the button is disabled. Restore the recipient.
 
-## 10–13 min · Pipeline and detail
+## 10–13 min · Applications and detail
 
 1. Press N, add a fictional company and role, and save. Paste a Simplify or Wellfound link into a second application, confirm the detected platform and save. Paste the same URL again; it finds the local listing.
 2. Move the first application through every stage. Use drag or the card menu for Applied through Offer, then open detail and use the keyboard on Application stage for Accepted, Rejected, Ghosted and Withdrawn. Reopen at Saved. The timeline has one entry per real move, in order.
 3. Edit notes, a contact with a referral, the resume version and compensation. Add a deadline, an interview and an assessment; edit one time and delete one event. Refresh; values persist in the profile time zone.
 4. Switch to Table, sort by role and last movement, filter by stage and company and save the view. Reload, reapply and clear it.
 
-## 13–15 min · Discovery fit and dashboard
+## 13–15 min · Job fit and dashboard
 
 1. In Jobs, open **Why this match** and **Resume check** on a listing: reasons, met and missing skills. Set **Skills** to All of my skills, then back. Edit the profile skills and confirm the counts update.
 2. Search shortcuts open the provider in a new tab.

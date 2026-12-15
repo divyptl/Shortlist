@@ -2,7 +2,7 @@
 
 A self-hosted job and internship tracker. Create a search profile, discover matching roles, and follow each application from the first save to the final decision. SQLite keeps the workspace on your machine.
 
-![Shortlist pipeline showing three fictional applications at different stages](docs/pipeline.png)
+![Shortlist applications board showing three fictional applications at different stages](docs/pipeline.png)
 
 ## Quick start for beginners
 
@@ -23,12 +23,12 @@ Open a terminal: PowerShell on Windows, Terminal on macOS or your usual shell on
 ### 2. Get the code and create your settings file
 
 ```sh
-git clone https://github.com/divyptl/shortlist-tracker.git
-cd shortlist-tracker
+git clone https://github.com/divyptl/Shortlist.git
+cd Shortlist
 npm run setup
 ```
 
-The repository is private: without access, its page shows GitHub's "404" and cloning fails with "Repository not found". Ask the owner to add your GitHub account, then sign in when Git asks. `npm run setup` copies `.env.example` to `.env` and prints the next step, with a warning if port 3000 is already in use. It never overwrites an existing `.env`. If npm is not installed (Docker way), copy the file yourself: `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Every setting in `.env` is optional.
+`npm run setup` copies `.env.example` to `.env` and prints the next step, with a warning if port 3000 is already in use. It never overwrites an existing `.env`. If npm is not installed (Docker way), copy the file yourself: `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Every setting in `.env` is optional.
 
 ### 3. Run it
 
@@ -64,7 +64,7 @@ Compose reads `.env` only when it creates the container, so a plain `docker comp
 
 Resetting deletes every profile, application and note. First choose **Settings → Import and export → JSON backup**. Then:
 
-- Docker: run `docker compose down`, then `docker volume rm shortlist-tracker_shortlist-data`, then `docker compose up -d`. Run `docker volume ls` if your folder name differs; the volume name starts with the folder name.
+- Docker: run `docker compose down`, then `docker volume rm shortlist_shortlist-data`, then `docker compose up -d`. Run `docker volume ls` if your folder name differs; the volume name starts with the folder name.
 - Node: stop the app, rename the `data` folder (for example to `data-old`) and run `npm run dev`.
 
 To restore, open **Settings → Import data**, choose the JSON backup, preview it and apply it.
@@ -98,7 +98,7 @@ Compose needs Docker Compose 2.24 or later. It binds port 3000 on loopback only,
 
 The development server creates `./data/shortlist.sqlite`. Run `npm run seed` for demo data. Set `DATA_DIR` to use a different local directory.
 
-## Discovery and tracking
+## Finding and tracking jobs
 
 Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps only the file name and the skills it recognizes, then ranks every job by your preferences, your target season and how many of its listed skills you have. **Jobs** filters by text, type, season, country, remote, posting age, match level and skills, and can hide jobs you already saved. Expand **Why this match** to see each reason and any missing skills.
 

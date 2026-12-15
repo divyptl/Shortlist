@@ -75,7 +75,7 @@ export function MailSettings({ profile }: { profile: ProfileData }) {
         </span>}
         {combineError && <span className="settings-error-text" role="alert">{combineError}</span>}
       </div>
-      {status && !status.configured && <p className="settings-muted">Email is not configured. Add the missing variables to .env, then restart Shortlist (Docker: <code>docker compose up -d --force-recreate</code>). <a href="https://github.com/divyptl/shortlist-tracker/blob/main/README.md#set-up-gmail">Set up Gmail</a></p>}
+      {status && !status.configured && <p className="settings-muted">Email is not configured. Add the missing variables to .env, then restart Shortlist (Docker: <code>docker compose up -d --force-recreate</code>). <a href="https://github.com/divyptl/Shortlist/blob/main/README.md#set-up-gmail">Set up Gmail</a></p>}
       <div className="settings-action-row">
         <div className="settings-action-icon"><Mail aria-hidden="true" /></div>
         <div className="settings-action-copy"><strong>Send a test email</strong><span>{recipient ? `Sends to ${recipient}. Reminders wait in the queue while mail is not configured.` : "Add an email address to this profile before testing."}</span></div>
