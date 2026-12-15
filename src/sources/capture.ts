@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { CaptureInput, ListingInput } from "../contracts/types";
 import { locationCountry, structuredCountry } from "../shared/countries";
+import { titledOpportunity } from "./index";
 import { extractRequirements } from "./skill-taxonomy";
 
 type Obj = Record<string, unknown>;
@@ -67,7 +68,7 @@ export function captureListing(raw: z.input<typeof CaptureInput>): Listing {
   const country = structuredCountry(obj(first.addressCountry).name ?? first.addressCountry) ?? locationCountry(location);
   return {
     title, company: clip(company || "Company not listed"), location, country, remote,
-    opportunity: opportunity(list(job.employmentType).map(str).join(" ")) ?? opportunity(title), experience: null,
+    opportunity: titledOpportunity(title, opportunity(list(job.employmentType).map(str).join(" ")) ?? opportunity(title) ?? null), experience: null,
     requirements: extractRequirements(`${title} ${str(list(job.skills).join(", "))} ${description}`),
     description, url: input.url, pay: pay(job.baseSalary), postedAt: Number.isFinite(posted.getTime()) ? posted.toISOString() : null,
   };

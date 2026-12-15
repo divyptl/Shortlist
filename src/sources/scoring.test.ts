@@ -4,7 +4,7 @@ import { defaultPreferences } from "../shared/preferences";
 import { titleMatches } from "../shared/titles";
 import { alertTitleAllowed } from "../notifications/alerts";
 import { skillsLabel, skillsUnset } from "../features/pipeline/job-filters";
-import { experience, opportunity, scoreListing } from "./index";
+import { experience, opportunity, scoreListing, titledOpportunity } from "./index";
 import { extractRequirements } from "./skill-taxonomy";
 import { seasonMatch } from "./season";
 
@@ -69,6 +69,15 @@ describe("opportunity types by whole words", () => {
     ["Contractor", "freelance"], ["Contract to hire", "freelance"], ["part_time", "part-time"], ["fulltime permanent", "full-time"], ["Full-time", "full-time"],
     ["self-employed", "freelance"], ["Temporary", null], ["", null],
   ])("employment type %s -> %s", (value, kind) => { expect(opportunity(value)).toBe(kind); });
+  it.each([
+    ["Software Development Intern", "full-time", "internship"], ["Software Engineering Intern, iOS (Summer 2027)", "part-time", "internship"],
+    ["Intern, Business Development", "freelance", "internship"], ["Intern / Co-Op Technical", "full-time", "internship"], ["Engineering Co-op", "full-time", "co-op"],
+    ["Product Management Intern", "full-time", "internship"], ["Talent Acquisition Intern", "full-time", "internship"], ["Internship Programme 2027: Software Engineer (iOS)", "part-time", "internship"],
+    ["ML Research Intern", null, "internship"], ["Engineering Co-op", "internship", "internship"],
+    ["Internship Program Manager", "full-time", "full-time"], ["Coordinator, University Intern Programs", "full-time", "full-time"], ["Intern Recruiter", "full-time", "full-time"],
+    ["Senior Manager, Intern Programs", "full-time", "full-time"], ["Software Engineer, Cooperative AI", "full-time", "full-time"],
+    ["Auditeur Interne", "full-time", "full-time"], ["Software Engineer, International", "full-time", "full-time"], ["Research Associate", "full-time", "full-time"],
+  ] as const)("title %s with board type %s -> %s", (title, kind, result) => { expect(titledOpportunity(title, kind)).toBe(result); });
   it("ignores values that are not text", () => { expect(opportunity(undefined)).toBeNull(); expect(opportunity(42)).toBeNull(); });
 });
 

@@ -98,6 +98,18 @@ function readOpportunity(value: unknown, before4: boolean): ListingData["opportu
   if (!before4 && PHD.test(normalized)) return "full-time";
   return TYPE_ONLY[normalized] ?? null;
 }
+const STAFF = "managers?|coordinators?|recruiters?|mentors?|supervisors?|advis[eo]rs?|administrators?|directors?";
+/** A job running interns or their program ("Internship Program Manager", "Coordinator, Intern Programs"), which is not an internship. */
+const ABOUT_INTERNS = words(`(?:interns?|internships?|co ?ops?) (?:(?:program|programme)s? )?(?:${STAFF})|(?:${STAFF})(?: [\\p{L}\\p{N}]+){0,2} (?:interns?|internships?|co ?ops?) (?:program|programme)s?`);
+/**
+ * The type for a posting whose board gave `kind`. Boards often fill that field with working hours ("full_time" on
+ * "Software Development Intern"), so a title naming an internship or co-op wins over any other type.
+ */
+export function titledOpportunity(title: string, kind: ListingData["opportunity"]): ListingData["opportunity"] {
+  if (kind === "internship" || kind === "co-op") return kind;
+  const named = opportunity(title);
+  return (named === "internship" || named === "co-op") && !ABOUT_INTERNS.test(levelWords(title)) ? named : kind;
+}
 /** The experience level named by a level field or a title. An explicit level ("Lead Recruiter, Early Careers") wins over student words. */
 export function experience(value: unknown): ListingData["experience"] {
   const normalized = levelWords(value);
@@ -125,7 +137,7 @@ function normalize(input: Obj, provider: string, fallbackCompany: string, baseUr
   const companyRaw = input.company_name ?? input.companyName ?? input.organization ?? input.company;
   const company = plain(typeof companyRaw === "object" ? get(companyRaw, "name") ?? get(companyRaw, "display_name") : companyRaw) || fallbackCompany;
   const normalizedPay = money(comp.min ?? comp.minimum ?? input.salary_min, comp.max ?? comp.maximum ?? input.salary_max, comp.currency ?? input.salary_currency ?? input.currency, comp.period ?? input.salary_period ?? period);
-  const kind = opportunity(input.commitment ?? input.employmentType ?? input.employment_type ?? input.type ?? input.contract_time ?? input.job_type ?? input.title);
+  const kind = titledOpportunity(title, opportunity(input.commitment ?? input.employmentType ?? input.employment_type ?? input.type ?? input.contract_time ?? input.job_type ?? input.title));
   const level = input.level !== undefined ? input.level as ListingData["experience"] : experience(input.experience ?? input.seniority ?? input.seniorityLevel ?? input.seniority_level ?? input.title);
   const country = [input.countryCode, input.country_code, input.country, get(rawLocation, "countryCode"),
     get(rawLocation, "country"), get(get(input.address, "postalAddress"), "addressCountry")]
@@ -225,7 +237,7 @@ const lever = adapter("lever", async function* (config, context) {
     for (const item of rows) {
       const row = obj(item); const categories = obj(row.categories);
       const candidate = normalize({ ...row, title: row.text, location: categories.location, country: row.country ?? categories.country }, "lever", company, row.hostedUrl, row.createdAt ?? row.updatedAt);
-      if (candidate) { candidate.location = plain(categories.location) || null; candidate.opportunity = opportunity(categories.commitment); yield* emit(candidate); }
+      if (candidate) { candidate.location = plain(categories.location) || null; candidate.opportunity = titledOpportunity(candidate.title, opportunity(categories.commitment)); yield* emit(candidate); }
     }
     if (rows.length < 100) break;
     offset += rows.length;
@@ -245,7 +257,7 @@ const remotive = adapter("remotive", async function* (_config, context) {
   const result = obj(await request(context, new URL("https://remotive.com/api/remote-jobs")));
   for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
     const row = obj(item); const candidate = normalize(row, "remotive", text(row.company_name) || "Unknown company", row.url, row.publication_date, "year");
-    if (candidate) { candidate.remote = true; candidate.opportunity = opportunity(row.job_type); yield* emit(candidate); }
+    if (candidate) { candidate.remote = true; candidate.opportunity = titledOpportunity(candidate.title, opportunity(row.job_type)); yield* emit(candidate); }
   }
 });
 const adzuna = adapter("adzuna", async function* (config, context) {
@@ -286,7 +298,7 @@ const remoteok = adapter("remoteok", async function* (_config, context) {
     candidate.externalId = `remoteok:${scalar(row.id)}`; candidate.remote = true;
     candidate.pay = money(typeof row.salary_min === "number" && row.salary_min > 0 ? row.salary_min : null, typeof row.salary_max === "number" && row.salary_max > 0 ? row.salary_max : null, "USD", "year");
     candidate.requirements = extractRequirements(`${candidate.title} ${tags.join(", ")} ${candidate.description}`);
-    candidate.opportunity = opportunity(tags.join(" ")) ?? opportunity(candidate.title);
+    candidate.opportunity = titledOpportunity(candidate.title, opportunity(tags.join(" ")) ?? opportunity(candidate.title));
     yield* emit(candidate);
   }
 });
@@ -313,7 +325,7 @@ const usajobs = adapter("usajobs", async function* (config, context) {
       candidate.externalId = `usajobs:${id}`;
       candidate.country = structuredCountry(place.CountryCode) ?? locationCountry(candidate.location) ?? null;
       candidate.remote = /anywhere in the u\.?s\.?|remote/i.test(candidate.location ?? "") ? true : null;
-      candidate.opportunity = opportunity(schedule) ?? opportunity(candidate.title);
+      candidate.opportunity = titledOpportunity(candidate.title, opportunity(schedule) ?? opportunity(candidate.title));
       const interval = period[text(pay.RateIntervalCode)];
       candidate.pay = interval ? money(Number(pay.MinimumRange) || null, Number(pay.MaximumRange) || null, "USD", interval) : null;
       yield* emit(candidate);
@@ -428,7 +440,7 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
   catch { return `manual:${crypto.randomUUID()}`; }
 }
 /** Bump whenever scoreListing or the type and level readers change, so stored matches are rescored at startup (see rescoreMatches). */
-export const SCORING_VERSION = 5;
+export const SCORING_VERSION = 6;
 /**
  * When a posting names three or more skills and the profile has skills, the share matched caps the score at
  * 50 + 50 × share: 2 of 10 stops at 60, half at 75, all of them leaves it uncapped. Role, type and place alone can't make a

@@ -112,6 +112,21 @@ describe("added public sources", () => {
     expect(rows[0]!.requirements).toEqual(expect.arrayContaining(["Python", "Django", "PostgreSQL"]));
   });
 
+  it("reads an internship title over the board's working hours on every board that states them", async () => {
+    const title = "Software Development Intern", url = "https://example.com/1";
+    const feeds: Array<[Parameters<typeof collect>[0], Parameters<typeof collect>[1], unknown]> = [
+      ["adzuna", { provider: "adzuna", country: "in", query: "sde" }, { results: [{ id: 1, title, redirect_url: url, contract_time: "full_time" }] }],
+      ["ashby", { provider: "ashby", slug: "acme" }, { jobs: [{ id: "1", title, jobUrl: url, employmentType: "FullTime" }] }],
+      ["lever", { provider: "lever", slug: "acme", region: "global" }, [{ id: "1", text: title, hostedUrl: url, categories: { commitment: "Full-time" } }]],
+      ["remotive", { provider: "remotive" }, { jobs: [{ id: 1, title, url, job_type: "full_time" }] }],
+      ["remoteok", { provider: "remoteok" }, [{}, { id: "1", position: title, url, tags: ["full time"] }]],
+      ["usajobs", { provider: "usajobs", query: "x", location: null }, { SearchResult: { SearchResultItems: [{ MatchedObjectId: "1", MatchedObjectDescriptor: { PositionTitle: title, PositionURI: url, PositionSchedule: [{ Name: "Full-time" }] } }] } }],
+    ];
+    for (const [provider, config, body] of feeds) {
+      const rows = await collect(provider, config, vi.fn(async () => response(body)), { appId: "id", appKey: "key" });
+      expect(rows.map(row => row.opportunity), provider).toEqual(["internship"]);
+    }
+  });
   it("sends the USAJOBS headers, maps federal postings and stops on the last page", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input)); const headers = new Headers(init?.headers);

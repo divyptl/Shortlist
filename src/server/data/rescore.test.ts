@@ -95,6 +95,27 @@ describe("rescoring after a scoring change", () => {
     getDb().prepare("DELETE FROM profiles WHERE id = ?").run(profile.id);
   });
 
+  it("re-types synced internships stored with the board's working hours, without queueing email", () => {
+    const profile = saveProfile({ ...settings, name: "Hours", preferences: { ...settings.preferences, email: "me@example.com" } });
+    const source = getDb().prepare("SELECT id FROM sources LIMIT 1").get() as { id: string };
+    addListing("hours", "Software Development Intern", "full-time", "student");
+    addListing("runs", "Internship Program Manager", "full-time", null);
+    addListing("mine", "Data Intern", "full-time", "student");
+    const origin = getDb().prepare("INSERT INTO origins (source_id, external_id, listing_id, url) VALUES (?, ?, ?, ?)");
+    for (const id of ["hours", "runs"]) origin.run(source.id, id, id, "https://example.com/" + id);
+    getDb().prepare("UPDATE workspace SET scoring_version = 5").run();
+    expect(rescoreMatches()).toBe(true);
+    expect(["hours", "runs", "mine"].map(id => (listing(id) as { opportunity: string }).opportunity)).toEqual(["internship", "full-time", "full-time"]);
+    expect(match(profile.id, "hours")!.score).toBeGreaterThanOrEqual(70);
+    expect(match(profile.id, "runs")!.score).toBeLessThanOrEqual(49);
+    expect(getDb().prepare("SELECT count(*) AS n FROM deliveries").get()).toEqual({ n: 0 });
+    const ids = ["hours", "runs", "mine"], marks = ids.map(() => "?").join(",");
+    getDb().prepare(`DELETE FROM matches WHERE listing_id IN (${marks}) OR profile_id = ?`).run(...ids, profile.id);
+    getDb().prepare(`DELETE FROM origins WHERE listing_id IN (${marks})`).run(...ids);
+    getDb().prepare(`DELETE FROM listings WHERE id IN (${marks})`).run(...ids);
+    getDb().prepare("DELETE FROM profiles WHERE id = ?").run(profile.id);
+  });
+
   it("rescores 20,000 listings for three profiles in a few seconds", () => {
     const profiles = [saveProfile({ ...settings, name: "Two", roles: ["SDE"], skills: ["Go", "Java"] }), saveProfile({ ...settings, name: "Three", keywords: ["kafka"],
       season: { term: "summer", year: 2027 } })];

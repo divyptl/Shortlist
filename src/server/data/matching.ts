@@ -2,7 +2,7 @@
 import type { ListingData, ProfileData } from "../../contracts/types";
 import { getDb, orm } from "../../db/client";
 import { listings, matches, workspace } from "../../db/schema";
-import { experience, opportunity, opportunityBefore4, scoreListing, SCORING_VERSION } from "../../sources";
+import { experience, opportunity, opportunityBefore4, scoreListing, SCORING_VERSION, titledOpportunity } from "../../sources";
 import { getProfile, listProfiles } from "./profiles";
 import { unpackListing } from "./listings";
 
@@ -49,12 +49,12 @@ function legacyExperience(title: string): ListingData["experience"] {
 /**
  * A stored type or level the old reader took from the title, read again from the title. Board fields are not stored, so a
  * value the old reader would also have produced from the title is assumed to have come from it; the next sync of the
- * board writes the board's own value back either way. Only synced listings are touched: a listing the user entered keeps
+ * board writes the board's own value back either way. An internship title wins over the board's type, as it does in a sync. Only synced listings are touched: a listing the user entered keeps
  * the type and level they chose.
  */
 function repaired(listing: ListingData): Pick<ListingData, "opportunity" | "experience"> | null {
   const byTitle = listing.opportunity !== null && (listing.opportunity === legacyOpportunity(listing.title) || listing.opportunity === opportunityBefore4(listing.title));
-  const kind = byTitle ? opportunity(listing.title) : listing.opportunity;
+  const kind = titledOpportunity(listing.title, byTitle ? opportunity(listing.title) : listing.opportunity);
   const level = listing.experience !== null && listing.experience === legacyExperience(listing.title) ? experience(listing.title) : listing.experience;
   return kind === listing.opportunity && level === listing.experience ? null : { opportunity: kind, experience: level };
 }

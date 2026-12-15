@@ -15,6 +15,11 @@ describe("captured pages", () => {
     expect(listing.requirements).toEqual(expect.arrayContaining(["Python", "Airflow"]));
   });
 
+  it("reads an internship title over full-time hours", () => {
+    const capture = (title: string) => captureListing({ url: "https://example.com/1", title, jobPosting: [{ "@type": "JobPosting", title, employmentType: "FULL_TIME" }] }).opportunity;
+    expect([capture("SDE Intern"), capture("Data Engineer")]).toEqual(["internship", "full-time"]);
+  });
+
   it("falls back to the page title without structured data", () => {
     expect(captureListing({ url: "https://wellfound.com/jobs/1", title: "Growth Intern at Nimbus | Wellfound" }))
       .toMatchObject({ title: "Growth Intern", company: "Nimbus", url: "https://wellfound.com/jobs/1", description: "" });
