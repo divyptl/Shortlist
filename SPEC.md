@@ -139,12 +139,4 @@ Cmd/Ctrl+K opens the command palette. N adds an application, / focuses filters, 
 
 Dashboard uses a horizontal conversion funnel and a weekly volume plot with accessible tabular equivalents. Count unique applications reaching each milestone from logged stages. Skipped intermediate steps are never inferred. Use distinct applications ever entering Applied as the submission cohort. Response rate counts those with an assessment, interview, offer, acceptance or rejection after submission. Bucket first Applied transitions by local Monday for the last 12 weeks. Display an em dash for a zero denominator. The weekly goal panel shows this week's submissions against weeklyGoal, how many of the 12 weeks met it, and edits the goal in place.
 
-## Delivery and acceptance
-
-1. Phase 0 freezes these contracts, design tokens and directory boundaries. Pause for owner approval.
-2. Phase 1 builds data/API, adapters, notification worker and UI foundations in parallel. Each owner receives the shared contracts and its assignment. Integration owns dependency changes.
-3. Phase 2 builds onboarding, pipeline, application detail, dashboard and settings in disjoint feature folders. Discovery lives with the pipeline team.
-4. Phase 3 integrates routes, instrumentation and Docker. Exercise onboarding, manual add, every stage, timeline, source failure, import/export, test email and calendar feed. Use an isolated SMTP inbox for repeatable email assertions. A real recipient must confirm inbox arrival to satisfy the external delivery criterion. Check keyboard flow, focus, contrast, mobile and desktop screenshots and fix defects.
-5. Phase 4 ships MIT license, CI, issue/PR templates, contributor adapter guide, README screenshot, roadmap, optional demo seed, environment example and a measured fresh-clone setup with Docker Compose. Verify the npm dev path separately.
-
 Run typecheck, lint and tests at every phase boundary. Build and Playwright become additional gates once the app is integrated.
