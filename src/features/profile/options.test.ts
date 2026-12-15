@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ProfileData } from "../../contracts/types";
 import { defaultPreferences } from "../../shared/preferences";
-import { addressPeers, companyList, companyProblem, listWords } from "./options";
+import { addressPeers, companyList, companyProblem, listWords, seasonOptions } from "./options";
+
+describe("season options", () => {
+  it("drops seasons that are over, unless the profile still has one saved", () => {
+    const december = new Date(2026, 11, 15);
+    expect(seasonOptions(december).map(option => option.value).slice(0, 3)).toEqual(["winter-2026", "spring-2027", "summer-2027"]);
+    expect(seasonOptions(december, "summer-2026")[0]).toEqual({ value: "summer-2026", label: "Summer 2026" });
+    expect(seasonOptions(new Date(2026, 1, 1))[0]!.value).toBe("spring-2026");
+  });
+});
 
 describe("watched company list", () => {
   it("reads one company per line, keeping commas and dropping repeats of the same company", () => {

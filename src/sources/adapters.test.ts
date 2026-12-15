@@ -92,8 +92,30 @@ describe("canonical keys and ranking", () => {
     expect(onsite.score).toBe(49); expect(onsite.reasons).toContain("country: US outside preference; score capped at 49");
     const remote = scoreListing(profile, ListingInput.parse({...base, remote:true}));
     expect(remote.score).toBe(100); expect(remote.reasons).toContain("country: US outside preference; remote allowed");
-    const unknown = scoreListing(profile, ListingInput.parse({...base, country:null, remote:null}));
+    const unknown = scoreListing(profile, ListingInput.parse({...base, location:null, country:null, remote:null}));
     expect(unknown.reasons).toContain("country: unknown; half credit"); expect(unknown.score).toBe(88);
+    const read = scoreListing(profile, ListingInput.parse({...base, country:null, remote:null}));
+    expect(read.score).toBe(49); expect(read.reasons).toContain("country: United States outside preference; score capped at 49");
+    const several = scoreListing(profile, ListingInput.parse({...base, location:"London; Bengaluru", country:null, remote:null}));
+    expect(several.score).toBe(100);
+  });
+  it("keeps unrelated work below capped matches and flags work authorization", () => {
+    const profile = Profile.parse({id:"00000000-0000-4000-8000-000000000003",createdAt:"2026-01-01T00:00:00.000Z",name:"HW",opportunities:["internship"],roles:["Hardware Engineer Intern"],keywords:[],locations:[],countries:["IN"],remoteOnly:false,experience:["student"],companies:[],skills:["Verilog"],minimumPay:null,preferences:{email:null,frequency:"daily",timezone:"UTC",quietHours:null,ghostAfterDays:30,followUpDays:14}});
+    const job = (title: string, description = "", remote: boolean | null = null) => scoreListing(profile, ListingInput.parse({title, company:"Acme", opportunity:"internship", location:"Irvine, CA", country:"US", remote, description, experience:"student", pay:null, url:null, postedAt:null}));
+    const sales = job("Intern - Sales & Marketing", "", true), hardware = job("Summer 2027 Intern - Hardware Engineering");
+    expect(hardware.reasons).toContain("role: matched"); expect(hardware.score).toBe(49);
+    expect(sales.score).toBe(45);
+    const closed = job("Hardware Engineer Intern", "<p>Applicants must be authorized to work in the U.S.</p>", true);
+    expect(closed.score).toBe(49); expect(closed.reasons).toContain("work authorization: asks for an existing right to work there; score capped at 49");
+    expect(job("Hardware Engineer Intern", "<p>We sponsor visas. Will you require sponsorship?</p>", true).score).toBeGreaterThan(49);
+  });
+});
+
+describe("workplace type", () => {
+  it("does not read Ashby's hybrid jobs as remote", async () => {
+    const job = (id: string, workplaceType: string | null) => ({ id, title: "Engineer", location: "San Mateo", jobUrl: `https://jobs.ashbyhq.com/acme/${id}`, isRemote: true, workplaceType });
+    const rows = await collect("ashby", { provider: "ashby", slug: "acme" }, vi.fn(async () => response({ jobs: [job("a", "Hybrid"), job("b", "Remote"), job("c", null)] })));
+    expect(rows.map(row => row.remote)).toEqual([false, true, true]);
   });
 });
 

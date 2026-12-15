@@ -50,7 +50,7 @@ function ingest(sourceId: string, candidate: z.infer<typeof Candidate>, seenAt: 
   db.insert(origins).values({ sourceId, externalId, listingId: id, url: candidate.url })
     .onConflictDoUpdate({ target: [origins.sourceId, origins.externalId], set: { url: candidate.url } }).run();
   for (const profile of listProfiles()) {
-    const match = scoreListing(profile, content);
+    const match = scoreListing(profile, content, program);
     const sortAt = content.postedAt ?? firstSeenAt;
     db.insert(matches).values({ ...match, profileId: profile.id, listingId: id, matchedAt: seenAt, sortAt })
       .onConflictDoUpdate({ target: [matches.profileId, matches.listingId], set: { ...match, sortAt } }).run();

@@ -60,9 +60,6 @@ export function Discovery({ profileId, tracked, onSave, options }: {
   const panelId = useId();
   const visitKey = `shortlist.v1.jobs.lastVisit.${profileId}`;
   useEffect(() => {
-    api<CountryCount[]>(`/api/listings?profileId=${encodeURIComponent(profileId)}&facet=countries`).then(setCountries).catch(() => setCountries([]));
-  }, [profileId, reload, counts]);
-  useEffect(() => {
     const controller = new AbortController();
     api<ProfileData>(`/api/profiles/${encodeURIComponent(profileId)}`, { signal: controller.signal })
       .then(loaded => { setProfile(loaded); setProfileLoaded({ key: profileKey, ok: true }); })
@@ -136,6 +133,15 @@ export function Discovery({ profileId, tracked, onSave, options }: {
       .then(result => setNewTotal(result.total ?? 0)).catch(() => { if (!controller.signal.aborted) setNewTotal(0); });
     return () => controller.abort();
   }, [profileId, server, options.season, baseline, reload, counts]);
+
+  // Counted under the other filters, so choosing "India (3)" shows three jobs.
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = filterQuery({ ...server, country: "" }, profileId, options.season !== null, onlyNew ? baseline : null);
+    params.set("facet", "countries");
+    api<CountryCount[]>("/api/listings?" + params, { signal: controller.signal }).then(setCountries).catch(() => { if (!controller.signal.aborted) setCountries([]); });
+    return () => controller.abort();
+  }, [profileId, server, options.season, onlyNew, baseline, reload, counts]);
 
   const added = new Map(tracked.map(row => [row.listing.id, row]));
   const say = (text: string, undo?: () => Promise<void>) => setNotice({ text, undo });

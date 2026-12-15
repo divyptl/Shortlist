@@ -1,4 +1,4 @@
-import { locationCountry, structuredCountry } from "../shared/countries";
+import { countryOptions, locationCountries, locationCountry, structuredCountry } from "../shared/countries";
 import { Candidate, ListingInput, OfflineError, offlineCode, Profile, SourceAdapter, SourceConfig, SourceError } from "../contracts/types";
 import { canonicalSkill, extractRequirements, softSkills } from "./skill-taxonomy";
 import { alertLinks } from "./email-alerts";
@@ -141,7 +141,7 @@ function normalize(input: Obj, provider: string, fallbackCompany: string, baseUr
   const level = input.level !== undefined ? input.level as ListingData["experience"] : experience(input.experience ?? input.seniority ?? input.seniorityLevel ?? input.seniority_level ?? input.title);
   const country = [input.countryCode, input.country_code, input.country, get(rawLocation, "countryCode"),
     get(rawLocation, "country"), get(get(input.address, "postalAddress"), "addressCountry")]
-    .map(structuredCountry).find(Boolean) ?? locationCountry(location);
+    .map(structuredCountry).find(Boolean) ?? (locationCountries(location).length ? locationCountry(location) : locationCountry(title));
   const parsed = Candidate.safeParse(clipped({ country, externalId: `${provider}:${rawId}`, title, company, location, remote, opportunity: kind, experience: level, requirements: extractRequirements(`${title} ${description}`), description, url, pay: normalizedPay, postedAt }));
   return parsed.success ? parsed.data : null;
 }
@@ -249,7 +249,9 @@ const ashby = adapter("ashby", async function* (config, context) {
   const company = boardCompany("ashby", slug);
   for (const item of Array.isArray(result.jobs) ? result.jobs : []) {
     const row = obj(item); if (row.isListed === false) continue;
-    const comp = obj(row.compensation); const candidate = normalize(row, "ashby", company, row.jobUrl, row.publishedAt);
+    const comp = obj(row.compensation); // Ashby marks hybrid jobs as remote too; only its workplace type tells them apart.
+    const hybrid = /^(?:hybrid|onsite)$/i.test(text(row.workplaceType));
+    const candidate = normalize(hybrid ? { ...row, isRemote: false } : row, "ashby", company, row.jobUrl, row.publishedAt);
     if (candidate) { candidate.pay = money(comp.minValue ?? comp.min, comp.maxValue ?? comp.max, comp.currencyCode ?? comp.currency, comp.interval ?? comp.period); yield* emit(candidate); }
   }
 });
@@ -440,7 +442,7 @@ export function canonicalKey(listing: Partial<ListingData> & {url?: string | nul
   catch { return `manual:${crypto.randomUUID()}`; }
 }
 /** Bump whenever scoreListing or the type and level readers change, so stored matches are rescored at startup (see rescoreMatches). */
-export const SCORING_VERSION = 6;
+export const SCORING_VERSION = 7;
 /**
  * When a posting names three or more skills and the profile has skills, the share matched caps the score at
  * 50 + 50 × share: 2 of 10 stops at 60, half at 75, all of them leaves it uncapped. Role, type and place alone can't make a
@@ -452,6 +454,11 @@ const skillsCap = (met: number, total: number) => Math.round(50 + 50 * met / tot
  * at 89: still above the 70 alert line, never a "90%+" match that suggests the job itself fits.
  */
 const NO_ROLE_CAP = 89;
+/**
+ * A title outside the profile's roles on a posting that names none of its skills gives no sign the work fits, so right
+ * type, place and season alone stay below every posting held at 49.
+ */
+const UNRELATED_CAP = 45;
 const LEVELS = ["student", "entry", "mid", "senior", "lead"] as const;
 /**
  * A posting two or more levels above every level the profile asks for ("Staff Software Engineer" for a student) contradicts
@@ -460,15 +467,21 @@ const LEVELS = ["student", "entry", "mid", "senior", "lead"] as const;
 function aboveLevel(wanted: ProfileData["experience"], actual: ListingData["experience"]) {
   return !!wanted.length && actual !== null && LEVELS.indexOf(actual) > Math.max(...wanted.map(level => LEVELS.indexOf(level))) + 1;
 }
-export function scoreListing(profile: ProfileData, listing: ListingData): {score:number; reasons:string[]; fit:{met:string[];missing:string[];total:number}} {
+/** Scores a posting for a profile. `program` marks a research program's page, which stands for every year's summer internships. */
+export function scoreListing(profile: ProfileData, listing: ListingData, program = false): {score:number; reasons:string[]; fit:{met:string[];missing:string[];total:number}} {
   const hasCountries = profile.countries.length > 0;
-  const countryMatch = listing.country ? profile.countries.includes(listing.country) : null;
+  // A posting open in several places has no single country; it matches when any of them does.
+  const named = listing.country ? [listing.country] : locationCountries(listing.location);
+  // Some boards put "In-Office" in the location and the place in the title: "Software Engineer Intern - London, UK".
+  const places = named.length ? named : locationCountries(listing.title);
+  const placeNames = places.map(code => listing.country ? code : countryOptions.find(option => option.code === code)?.name ?? code).join(" or ");
+  const countryMatch = places.length ? places.some(code => profile.countries.includes(code)) : null;
   const remoteAllowed = listing.remote === true;
   const outsideCountry = hasCountries && countryMatch === false && !remoteAllowed;
   const localMatch = profile.locations.length ? phraseMatch(profile.locations, listing.location ?? "") : false;
   let locationResult: boolean | null;
   if (hasCountries) {
-    if (!listing.country) locationResult = null;
+    if (!places.length) locationResult = null;
     else if (remoteAllowed) locationResult = true;
     else if (outsideCountry) locationResult = false;
     else if (profile.remoteOnly && listing.remote === false) locationResult = false;
@@ -483,10 +496,11 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
   const requirements = [...new Set(listing.requirements.map(canonicalSkill))].filter(skill => !softSkills.has(skill));
   const met = requirements.filter(skill => profileSkills.has(skill));
   const missing = requirements.filter(skill => !profileSkills.has(skill));
-  const season = profile.season ? seasonMatch(profile.season, listing.title, listing.description) : null;
+  const season = profile.season ? seasonMatch(profile.season, listing.title, listing.description, program) : null;
   const checks: Array<[string, number, boolean | null]> = [
     ["role", profile.roles.length ? 30 : 0, profile.roles.length ? titleMatches(profile.roles, listing.title) : null],
-    ["opportunity type", 20, listing.opportunity === null ? null : profile.opportunities.includes(listing.opportunity)],
+    ["opportunity type", 20, listing.opportunity === null ? null : profile.opportunities.includes(listing.opportunity)
+      || program && profile.opportunities.some(type => type === "internship" || type === "research")],
     ["keywords", profile.keywords.length ? 15 : 0, profile.keywords.length ? phraseMatch(profile.keywords, `${listing.title} ${listing.description}`) : null],
     ["location or remote", profile.remoteOnly || profile.locations.length || hasCountries ? 15 : 0, locationResult],
     ["experience", profile.experience.length ? 10 : 0, listing.experience === null ? null : profile.experience.includes(listing.experience)],
@@ -502,9 +516,9 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
   const noRole = !profile.roles.length && !profile.keywords.length && !profileSkills.size;
   let earned = 0; let complete = true; let capped = outsideCountry || (profile.remoteOnly && listing.remote === false); const reasons: string[] = [];
   if (hasCountries) {
-    if (!listing.country) reasons.push(locationResult === null ? "country: unknown; half credit" : "country: unknown");
-    else if (outsideCountry) reasons.push(`country: ${listing.country} outside preference; score capped at 49`);
-    else reasons.push(`country: ${listing.country} ${countryMatch ? "matched" : "outside preference; remote allowed"}`);
+    if (!places.length) reasons.push(locationResult === null ? "country: unknown; half credit" : "country: unknown");
+    else if (outsideCountry) reasons.push(`country: ${placeNames} outside preference; score capped at 49`);
+    else reasons.push(`country: ${placeNames} ${countryMatch ? "matched" : "outside preference; remote allowed"}`);
   }
   for (const [name, weight, match] of active) {
     if (name === "resume skills" && requirements.length) {
@@ -545,12 +559,22 @@ export function scoreListing(profile: ProfileData, listing: ListingData): {score
     const limit = highest in YEARS_LIMIT ? YEARS_LIMIT[highest as keyof typeof YEARS_LIMIT] : Infinity;
     if (needs.years >= limit) { capped = true; reasons.push(`years of experience: asks for ${needs.years}+; score capped at 49`); }
   }
+  // Outside the profile's countries this rules the job out; inside them it is only worth knowing.
+  if (needs.authorization) {
+    const abroad = hasCountries && countryMatch === false;
+    if (abroad) capped = true;
+    reasons.push(abroad ? "work authorization: asks for an existing right to work there; score capped at 49" : "work authorization: asks for an existing right to work there");
+  }
+  const unrelated = !program && profile.roles.length > 0 && profileSkills.size > 0 && !met.length && !titleMatches(profile.roles, listing.title)
+    && !(profile.keywords.length && phraseMatch(profile.keywords, `${listing.title} ${listing.description}`));
+  if (unrelated) reasons.push(`role: neither the title nor the skills match yours; score capped at ${UNRELATED_CAP}`);
   let score = total ? Math.round(earned / total * 100) : 0;
   // Rounding can lift 99.6 to 100; 100 means every active check fully matched.
   if (!complete) score = Math.min(score, 99);
   if (skillCap !== null) score = Math.min(score, skillCap);
   if (noRole) score = Math.min(score, NO_ROLE_CAP);
   if (capped) score = Math.min(score, 49);
+  if (unrelated) score = Math.min(score, UNRELATED_CAP);
   const fit = { met, missing, total: requirements.length };
   return { score, reasons, fit };
 }

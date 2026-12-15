@@ -6,11 +6,14 @@ export const typeLabels: Record<z.infer<typeof Opportunity>, string> = {
   internship: "Internship", "full-time": "Full-time", "part-time": "Part-time", "co-op": "Co-op", research: "Research", freelance: "Freelance",
 };
 
-/** Seasons from this year through two years ahead, in calendar order. */
-export function seasonOptions(now = new Date()) {
+/** The last month (0-11) each season is still worth looking for; winter runs into the next year. */
+const SEASON_ENDS = { spring: 4, summer: 7, fall: 10, winter: 11 } as const;
+/** Seasons that are not over yet, through two years ahead, in calendar order. A saved season stays listed after it ends. */
+export function seasonOptions(now = new Date(), saved?: string) {
   const year = now.getFullYear();
   const options: Array<{ value: string; label: string }> = [];
   for (const y of [year, year + 1, year + 2]) for (const term of ["spring", "summer", "fall", "winter"] as const) {
+    if (y === year && now.getMonth() > SEASON_ENDS[term] && saved !== `${term}-${y}`) continue;
     options.push({ value: `${term}-${y}`, label: `${term[0]!.toUpperCase()}${term.slice(1)} ${y}` });
   }
   return options;

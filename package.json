@@ -7,7 +7,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "dev": "cross-env NEXT_TELEMETRY_DISABLED=1 next dev --hostname 127.0.0.1",
@@ -17,6 +17,11 @@
     "setup": "node scripts/setup.mjs",
     "check:starters": "tsx scripts/check-starters.ts",
     "test:e2e": "playwright test"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.0"
+    }
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.5",

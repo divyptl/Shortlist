@@ -9,12 +9,12 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 1. Run `npm run setup` in the clone. It reports that it created `.env` and prints the next step. Run it again; it reports that `.env` exists and leaves it unchanged.
 2. Leave mail unset. Start the app with Docker or Node. The log has one `Shortlist mail: not configured. Missing …` line naming variables only, with no addresses or passwords.
 3. Open http://127.0.0.1:3000. Choose Internship, Continue. Search for and select India, then Germany. Enter the role Data analyst, skills Python and SQL, and a graduation year. Continue, enter your own recipient email and create the profile.
-4. You land on Discovery. A progress panel shows "Syncing Remotive, 1 of 2" then Arbeitnow, with a progress bar, then "First sync finished." Each source shows its result. Without Adzuna keys, the panel names `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`.
-5. If no listings matched, the empty state shows the enabled sources, their sync state, **Sync now** and **Open Job sources**. Select **Sync now**: each source reports that it is cooling down.
+4. You land on Jobs. **Finding jobs** shows "Checking <source>, 1 of N" with a progress bar, where N is about 110: the feeds and every starter board. The first check takes a few minutes. Each source shows its result. Without Adzuna keys, the panel names `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`.
+5. If no listings matched, the empty state shows the enabled sources, their sync state, **Check now** and a link to Job sources. Select **Check now**: each source reports that it is cooling down.
 
 ## 3–7 min · Job sources
 
-1. Follow **Open Job sources**. Remotive and Arbeitnow are listed as Enabled.
+1. Open **Settings → Job sources**. Remotive, Arbeitnow and the starter boards are listed as Enabled.
 2. Paste `https://job-boards.greenhouse.io/stripe/jobs/123`. The note says it detected the Greenhouse board "stripe" and the board name fills in. Paste `https://example.com/careers`; the note says it is not a supported board. Your browser's network panel shows no request to either site.
 3. In **Add many boards**, enter these lines: `jobs.lever.co/palantir`, `ashby:notion`, `palantir`, `stripe`, `lever:palantir`, `not a board!`. Leave the provider for board names as Greenhouse and select **Preview**. Expect Will add for the Lever, Ashby and two Greenhouse rows, Repeated line for the second Palantir, and an explanation of allowed board-name characters for the last line. Nothing is added yet.
 4. Select **Add 4 boards**. The rows change to Added and the sources list grows. Preview the same text again; the rows say Already configured.
@@ -39,7 +39,7 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 
 ## 13–15 min · Discovery fit and dashboard
 
-1. In Discovery, open a listing's fit details: preference score, met and missing skills. Turn on Fully meets requirements, then off. Edit the profile skills and confirm the counts update.
+1. In Jobs, open **Why this match** and **Resume check** on a listing: reasons, met and missing skills. Set **Skills** to All of my skills, then back. Edit the profile skills and confirm the counts update.
 2. Search shortcuts open the provider in a new tab.
 3. Open Dashboard and check stage counts, the response numerator and denominator, and weekly counts against the timeline.
 
@@ -76,5 +76,5 @@ Record for each step: pass or fail, what you saw, and for failures the provider,
 
 1. Docker: run `docker compose down`, then `docker compose up -d`. All profiles, sources, applications and history remain. Do not use `-v`.
 2. Set `TRACKER_PASSWORD`, apply with `--force-recreate` (or restart Node), confirm the sign-in gate in a private window, sign in and see the same records.
-3. At 390 px wide, check the navigation drawer, horizontal board scrolling, the stage menu, and that Discovery's source panel and Settings' bulk preview fit without horizontal page scrolling.
+3. At 390 px wide, check the navigation drawer, horizontal board scrolling, the stage menu, and that the Jobs source panel and Settings' bulk preview fit without horizontal page scrolling.
 4. Optional reset: export JSON, follow README "Reset to an empty workspace", then import the backup and compare history and events.

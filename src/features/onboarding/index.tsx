@@ -10,6 +10,8 @@ import { Button, Field } from '@/ui/primitives';
 import { CountryPicker } from './countries';
 import { seasonOptions } from '@/features/profile/options';
 import { timezoneCountry } from '@/shared/timezone-country';
+import { countryCurrency } from '@/shared/currency';
+import { RESUME_PROBLEM_KEY } from './resume-problem';
 import styles from './editor.module.css';
 
 export type { ProfileData } from '@/contracts/types';
@@ -54,13 +56,14 @@ function EditorForm({ profile, onSaved }: Props) {
   const [countries, setCountries] = useState<string[]>(profile?.countries ?? []);
   const [skillsText, setSkillsText] = useState(profile?.skills.join('\n') ?? '');
   const [season, setSeason] = useState(profile?.season ? `${profile.season.term}-${profile.season.year}` : '');
+  const [currency, setCurrency] = useState(profile?.minimumPay?.currency ?? 'USD');
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   useEffect(() => {
     if (!profile) {
       const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (browserZone) setTimezone(browserZone);
       const guess = timezoneCountry(browserZone);
-      if (guess) setCountries([guess]);
+      if (guess) { setCountries([guess]); setCurrency(countryCurrency(guess)); }
     }
   }, [profile]);
   const [customName, setCustomName] = useState<string | undefined>(profile?.name);
@@ -163,11 +166,14 @@ function EditorForm({ profile, onSaved }: Props) {
       try {
         await api<unknown>('/api/sources/defaults', { method: 'POST', body: JSON.stringify({ profileId: saved.id }) });
       } catch { /* Discovery explains how to add sources. */ }
+      let resumeProblem = '';
       if (resumeFile) {
         const form = new FormData(); form.append('file', resumeFile);
         try { await api<unknown>(`/api/profiles/${encodeURIComponent(saved.id)}/resume`, { method: 'POST', body: form }); }
-        catch { /* The resume can be uploaded again from Resume & alerts. */ }
+        // The profile is saved either way, so Jobs says what went wrong and where to try again.
+        catch (cause) { resumeProblem = cause instanceof Error ? cause.message : 'Couldn’t read that file.'; }
       }
+      if (resumeProblem) sessionStorage.setItem(RESUME_PROBLEM_KEY, resumeProblem);
       router.replace('/discovery?setup=1');
       router.refresh();
     }
@@ -191,7 +197,7 @@ function EditorForm({ profile, onSaved }: Props) {
         </div>
         <Field label="Which season?" hint="Optional. Postings for other seasons or years rank lower, such as a Summer 2026 role when you want Summer 2027.">
           <select value={season} onChange={event => setSeason(event.target.value)}>
-            <option value="">Any season</option>{seasonOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <option value="">Any season</option>{seasonOptions(new Date(), season).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></Field>
         <Field label="Profile name"><input required maxLength={240} value={name} onChange={event => setCustomName(event.target.value)} /></Field>
       </fieldset>
@@ -217,7 +223,7 @@ function EditorForm({ profile, onSaved }: Props) {
         </div></fieldset>
         <div className={styles.grid}>
           <Field label="Minimum pay" hint="Leave blank for any amount."><input name="amount" type="number" min="0" step="any" defaultValue={profile?.minimumPay?.amount} /></Field>
-          <Field label="Currency"><input name="currency" maxLength={3} defaultValue={profile?.minimumPay?.currency ?? 'USD'} /></Field>
+          <Field label="Currency"><input name="currency" maxLength={3} value={currency} onChange={event => setCurrency(event.target.value)} /></Field>
           <Field label="Pay period"><select name="period" defaultValue={profile?.minimumPay?.period ?? 'year'}>
             <option value="hour">Hourly</option><option value="month">Monthly</option><option value="year">Yearly</option><option value="total">Total</option>
           </select></Field>

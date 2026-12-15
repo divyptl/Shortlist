@@ -28,7 +28,7 @@ cd shortlist-tracker
 npm run setup
 ```
 
-The repository is private, so Git asks you to sign in with a GitHub account that has access. `npm run setup` copies `.env.example` to `.env` and prints the next step. It never overwrites an existing `.env`. If npm is not installed (Docker way), copy the file yourself: `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Every setting in `.env` is optional.
+The repository is private: without access, its page shows GitHub's "404" and cloning fails with "Repository not found". Ask the owner to add your GitHub account, then sign in when Git asks. `npm run setup` copies `.env.example` to `.env` and prints the next step, with a warning if port 3000 is already in use. It never overwrites an existing `.env`. If npm is not installed (Docker way), copy the file yourself: `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell. Every setting in `.env` is optional.
 
 ### 3. Run it
 
@@ -79,12 +79,14 @@ To restore, open **Settings → Import data**, choose the JSON backup, preview i
 ### Troubleshooting
 
 - **`docker` is not recognized, or "Cannot connect to the Docker daemon".** Start Docker Desktop and wait until it says the engine is running. On Linux run `sudo systemctl start docker`.
-- **Port 3000 is already in use.** Stop the other app, or change the port mapping in `compose.yaml` to `127.0.0.1:3001:3000` and open port 3001. For Node use `npm run dev -- --port 3001`.
+- **Port 3000 is already in use.** Stop the other app, or set `SHORTLIST_PORT=3001` in `.env`, run `docker compose up -d` and open port 3001. For Node use `npm run dev -- --port 3001`.
 - **`npm ci` fails or the engine is unsupported.** Run `node --version`. It must start with `v24`. Install Node 24, reopen the terminal and try again.
 - **Windows build errors during `npm ci`.** Use official 64-bit Node 24 and run the command from the project folder. Docker avoids this because the image includes the SQLite binaries.
 - **Mail settings did nothing.** Docker needs `docker compose up -d --force-recreate` after editing `.env`. At startup the server logs one line beginning `Shortlist mail:` that says whether mail is ready and names any missing variables. See it with `docker compose logs shortlist` or in the Node terminal.
 - **Jobs is empty.** Open **Jobs** to see each source's state, select **Add recommended** or **Check now**, or add company boards in **Settings → Job sources**. Select **Failing** above the list to see only the sources that are failing, and remove one with its trash button. Shortlist also removes a company board by itself once it has failed several times in a row for 3 days because the board wasn't found, or for 14 days for any other reason; feeds, searches, email alerts and paused sources are never removed this way. Each failing board shows the date it would go, removed boards stay under **Removed** for 30 days with **Add back**, and Automation does not add them again. Turn this off with **Remove company boards that keep failing**.
 - **The page does not load after an update.** Run `docker compose logs shortlist` or read the Node terminal output for the error.
+
+- **"Your resume wasn't saved" after creating a profile.** The file couldn't be read, for example a scanned PDF. The profile itself is saved; upload a Word or text version in **Resume & alerts**.
 
 See the [20-minute walkthrough](docs/MANUAL-TEST.md) to check a new installation.
 
@@ -102,13 +104,18 @@ Upload your resume (PDF, Word or text) in **Resume & alerts**. Shortlist keeps o
 
 How the match works:
 
+- **Skills are read in context.** "Graduating Spring 2028" is not the Spring framework and "$57/hr" is not Human resources. Everyday words such as Go, Excel or C count only where the posting uses them as a skill. Hardware skills such as Verilog, RTOS, firmware and PCB design are recognized too.
 - **Skills limit the score.** When a job lists three or more skills, the share you have caps its match at 50% plus half that share: 2 of 10 skills stops at 60%, half of them at 75%. Your other preferences can't make a job you have few skills for look like a strong match.
 - **Minimum requirements rule a job out.** Set your **Graduation year** and **Degree** under **What you're looking for**. A job that says who may apply, such as "graduation date in Fall 2027 or Spring 2028", "currently pursuing a PhD", "MS/PhD" in the title or "3+ years of experience", is capped at 49% when you don't qualify, like a job of the wrong type. A job that doesn't say is never ruled out, and **Why this match** notes a requirement it couldn't check until you fill those in.
+- **Unrelated work stays low.** A job whose title is outside your roles and that names none of your skills stops at 45%.
+- **Countries are read from cities, states and codes.** "San Mateo, CA" is in the United States and "Zurich, CH" in Switzerland. A job open in several places matches when one of them is in your countries.
+- **Work permits are flagged.** When a posting says you must already be authorized to work there, or that it won't sponsor a visa, **Why this match** says so, and a job outside your countries is capped at 49%. Wording varies, so check the posting either way.
+- **Undated internships stay visible.** The season filter keeps internships, co-ops and research programs that don't name a season, marked "Season not stated". They rank below ones that match your season.
 - Still read the posting: requirements written in unusual ways, such as a minimum grade, aren't recognized.
 
 Shortlist reads public job board APIs (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee and the feeds below). Employers that only post on their own careers sites, such as Amazon, Google and Microsoft, can't be read automatically; **Search other job sites** at the bottom of Jobs links to their searches, and their job-alert emails can be imported (see [Set up job-alert emails in Gmail](#set-up-job-alert-emails-in-gmail)).
 
-After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and an Adzuna search for the profile's first role and country once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. It also adds all of the starter company boards (about 90). Jobs then checks them one at a time and shows the progress. Company names come from the board or the starter list, so Lever's `zoox` shows as Zoox. When nothing has arrived yet, Jobs lists the sources with their state, **Add recommended company boards**, **Check now** and a link to Job sources. A source you paused stays paused.
+After onboarding, Shortlist enables the public feeds that suit the profile: Remotive for remote roles, Arbeitnow when the profile includes European countries or remote work, and an Adzuna search for the profile's first role and country once `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are set. It also adds all of the starter company boards (about 110). Jobs then checks them one at a time and shows the progress. Company names come from the board or the starter list, so Lever's `zoox` shows as Zoox. When nothing has arrived yet, Jobs lists the sources with their state, **Add recommended company boards**, **Check now** and a link to Job sources. A source you paused stays paused.
 
 **Automation** in Settings keeps this up to date without pressing anything. Every hour, and when you save a profile, it adds the feeds, searches and starter boards recommended for your profiles, such as the Adzuna search when you change your first role or country. Sources you remove stay removed and paused ones stay paused; **Run now** checks immediately. It is on for new workspaces. A workspace created before this release starts with it off, because sources removed earlier were not recorded and would come back; turn it on in Settings when you are happy with your sources. The panel also shows whether Adzuna, USAJOBS and email alert import are set up and what each still needs.
 
@@ -116,7 +123,7 @@ In **Settings → Job sources** you can add company boards three ways. Shortlist
 
 - **Paste a careers URL** from Greenhouse (`job-boards.greenhouse.io/name`, `boards.greenhouse.io/embed/job_board?for=name`), Lever (`jobs.lever.co/name`, `jobs.eu.lever.co/name`), Ashby (`jobs.ashbyhq.com/name`), SmartRecruiters (`careers.smartrecruiters.com/Name`, keep its capitals), Workable (`apply.workable.com/name`) or Recruitee (`name.recruitee.com`).
 - **Add many boards** by pasting one URL, `provider:name` pair (such as `lever:palantir`, `lever-eu:name`, `smartrecruiters:Freshworks`, `workable:name` or `recruitee:name`) or bare board name per line. Preview shows which lines will be added, which are already configured, repeated or unrecognized, before anything is saved.
-- **Starter boards** lists about 90 public company boards grouped by opportunity type and region, filtered to the current profile by default. Choosing one adds it to the bulk list for preview. Each board answered with open postings on 12 December 2026; maintainers can re-check them with `npm run check:starters`.
+- **Starter boards** lists about 110 public company boards grouped by opportunity type and region, filtered to the current profile by default. Choosing one adds it to the bulk list for preview. Each board answered with open postings in December 2026; maintainers can re-check them with `npm run check:starters`.
 
 Search shortcuts open other platforms in a new tab. The [summer internships](https://github.com/SimplifyJobs/Summer2027-Internships) and [new-grad roles](https://github.com/SimplifyJobs/New-Grad-Positions) collections are available as links credited to Pitt CSC & Simplify. Shortlist never scrapes LinkedIn, Indeed, Naukri or any site whose terms forbid automated access.
 
@@ -216,7 +223,7 @@ Set the alert email and frequency in **Resume & alerts** (time zone and quiet ho
 
 - **Only jobs titled:** emails only for titles naming one of these roles, compared by whole words. Common synonyms count, so `SDE` also covers Software Development Engineer, Software Engineer and SWE, but not SDET, Sales Development Executive, or manager, director, head-of, VP and recruiter titles (enter `Software Engineering Manager` to get those). Extra words narrow a role in any order, so `SDE Intern` also covers "Intern, Software Engineer" and "Software Engineering Internship". Blank means any title.
 - **Never jobs titled:** words or phrases such as `Senior`, `Principal`, `Staff` or `Manager` that block an email, by whole words in any case. They win over **Only jobs titled**.
-- **Minimum match:** 50 to 100%, 70% by default.
+- **Minimum match:** 50 to 100%. New profiles start at 60%; profiles created earlier keep their saved value (70% unless changed).
 - **Most jobs per digest:** 5 to 100, 25 by default. A digest or bundled instant email lists the best matches first, then the newest, and ends with "And N more on the Jobs page in Shortlist" when there were more.
 
 Job emails only carry the opportunity types the profile looks for. Boards often put working hours in that field, so a title naming an internship or co-op wins over "full-time" or "part-time". Many boards don't state a type; such a job is read from its title ("Intern", "Research") and otherwise counts as an ordinary full-time job, so it stays on the Jobs page but is emailed only to profiles that include full-time. Instant emails are bundled: everything found since the last check arrives as one email. A job posted several times with the same title, company and place is emailed once in 30 days.
@@ -266,6 +273,27 @@ Sites such as LinkedIn, Naukri, Internshala and Amazon's careers site can't be r
 7. In **Settings → Automation**, Email alert import should say Configured. With automation on, an **Email alerts** source appears within the hour, or right away with **Run now**. Otherwise add an Email alerts source with the label name in Job sources.
 
 Shortlist reads recent messages in the label without marking them read, keeps only links to known job sites, and never opens the links.
+
+## Run it on a server
+
+Shortlist checks for jobs and sends email only while it runs. To keep it on all the time, use a small Linux server or a home computer that stays on.
+
+1. Install Git and Docker with the Compose plugin, clone the repository and create `.env` as in the quick start.
+2. Set a long, unique `TRACKER_PASSWORD` in `.env`. Anyone who can open the address can otherwise read and change everything.
+3. Run `docker compose up --build -d`. It restarts by itself after a reboot.
+4. Choose how to reach it. The port stays private to the server on purpose, so don't open it in the firewall.
+   - **Only you:** from your computer run `ssh -L 3000:127.0.0.1:3000 you@your-server`, then open http://127.0.0.1:3000. This needs no domain.
+   - **From any device:** point a domain at the server and put an HTTPS reverse proxy in front. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) the whole configuration is:
+
+     ```text
+     jobs.example.com {
+       reverse_proxy 127.0.0.1:3000
+     }
+     ```
+
+     Google Calendar can then subscribe to the calendar address too.
+
+Hosts that erase the disk between runs, such as serverless platforms, don't work: the SQLite database needs a permanent disk and the checks need a process that keeps running.
 
 ## Backups
 

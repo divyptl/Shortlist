@@ -11,6 +11,8 @@ export type Eligibility = {
   degrees: Degree[] | null;
   /** The fewest years of experience the posting asks for. */
   years: number | null;
+  /** The posting only takes people already allowed to work where the job is, or says it won't sponsor a visa. */
+  authorization: boolean;
 };
 
 /** Description HTML, possibly entity-encoded, as lines of plain text. */
@@ -108,9 +110,23 @@ function years(sentences: string[]): number | null {
   return asked.length ? Math.min(...asked) : null;
 }
 
+/** Clear refusals only: "will you require sponsorship?" and "we sponsor visas" are not one. */
+const AUTHORIZED = [
+  /\b(?:ITAR|US citizen(?:s|ship)?|US persons?)\b/,
+  /\b(?:must|need to|required to|applicants?|candidates?|you)\b[^.]{0,60}\b(?:be|are|is|have|hold)\b[^.]{0,40}\b(?:(?:legally |currently )?(?:authori[sz]ed|eligible|entitled)|(?:work )?authori[sz]ation|(?:the )?right) to work\b/i,
+  /\b(?:must|need to|required to)\b[^.]{0,40}\bwork authori[sz]ation\b/i,
+  /\b(?:not|n't|unable to|cannot|no|without)\b[^.]{0,60}\b(?:sponsor(?:ship|ing)?|support students on)\b/i,
+  /\bsponsorship\b[^.]{0,40}\b(?:not (?:be )?(?:available|provided|offered|possible)|unavailable)\b/i,
+];
+const authorization = (sentences: string[]) => sentences.some(sentence => {
+  // "U.S." would end the sentence early for the patterns above.
+  const value = sentence.replace(/\bU\.\s?S\.?(?:\s?A\.?)?/g, "US");
+  return !value.trim().endsWith("?") && AUTHORIZED.some(pattern => pattern.test(value));
+});
+
 export function eligibility(listing: { title: string; description: string }, now = new Date().getUTCFullYear()): Eligibility {
   const sentences = lines(listing.description);
-  return { graduation: graduation(sentences, listing.title, now), degrees: degrees(sentences, listing.title), years: years(sentences) };
+  return { graduation: graduation(sentences, listing.title, now), degrees: degrees(sentences, listing.title), years: years(sentences), authorization: authorization(sentences) };
 }
 
 /** Years of experience at or beyond which a posting is out of reach for each level. */

@@ -159,7 +159,7 @@ function SearchCard({ profile, onSaved }: { profile: ProfileData; onSaved: (prof
     <header><h2 id="pf-search">What you’re looking for</h2><p>These decide which jobs rank highest and which ones you get emails about.</p></header>
     <div className="pf-grid">
       <Field label="Season" hint="Postings for another season or year are ranked lower."><select value={season} onChange={event => setSeason(event.target.value)}>
-        <option value="">Any season</option>{seasonOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        <option value="">Any season</option>{seasonOptions(new Date(), season).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select></Field>
       <Field label="Roles" hint="Separate with commas, such as Software Engineer, Data Scientist."><input value={roles} onChange={event => setRoles(event.target.value)}/></Field>
       <Field label="Graduation year" hint="Jobs for students graduating in other years rank lower."><input inputMode="numeric" maxLength={4} placeholder="2028" value={graduation} onChange={event => setGraduation(event.target.value)}/></Field>

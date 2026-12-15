@@ -12,8 +12,9 @@ export const seasonLabel = (season: SeasonData) => `${season.term[0]!.toUpperCas
  * Whether a posting is for the target season. True when the title or description names the target year
  * together with the target term (or names the year in the title with no other term). False when the title
  * names only other years or only other terms of the target year. Null when the posting does not say.
+ * A `yearly` page stands for a program that runs every year, so last cycle's dates on it rule nothing out.
  */
-export function seasonMatch(season: SeasonData, title: string, description: string): boolean | null {
+export function seasonMatch(season: SeasonData, title: string, description: string, yearly = false): boolean | null {
   const head = title.toLocaleLowerCase();
   const body = description.slice(0, 4000).toLocaleLowerCase();
   const year = String(season.year);
@@ -29,6 +30,7 @@ export function seasonMatch(season: SeasonData, title: string, description: stri
   if (titleYears.length) return false;
   if (want.test(head)) {
     if (yearWord.test(body)) return true;
+    if (yearly) return yearWord.test(description) ? true : null;
     const bodyYears = new Set([...body.matchAll(/\b(20\d\d)\b/g)].map(match => match[1]));
     return bodyYears.size && [...bodyYears].every(value => Number(value) < season.year) ? false : null;
   }

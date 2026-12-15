@@ -65,7 +65,11 @@ function filterConditions(profileId: string, filters: Filters) {
   }
   if (filters.type === "internship") conditions.push(sql`(${listings.opportunity} = 'internship' or lower(${listings.title}) like '%intern%')`);
   else if (filters.type) conditions.push(eq(listings.opportunity, filters.type));
-  if (filters.season === "profile") conditions.push(sql`exists (select 1 from json_each(${matches.reasons}) where value like 'season: matched%')`);
+  if (filters.season === "profile") {
+    // Internships often leave the year out ("12-week summer program"); hiding them would lose open jobs, so they stay in.
+    conditions.push(sql`exists (select 1 from json_each(${matches.reasons}) where value like 'season: matched%'
+      or (value like 'season: %not stated%' and (${listings.opportunity} in ('internship', 'co-op') or ${listings.id} in (select listing_id from origins where external_id like 'program:%'))))`);
+  }
   if (filters.remote === "remote") conditions.push(eq(listings.remote, true));
   if (filters.remote === "onsite") conditions.push(sql`coalesce(${listings.remote}, 0) = 0`);
   if (filters.country) {
@@ -117,11 +121,11 @@ export function listMatches(profileId: string, cursor: string | null, limit: num
   return { data, nextCursor, total };
 }
 
-/** Countries of the profile's open matches with how many jobs each has, most first. */
-export function listingCountries(profileId: string) {
+/** Countries of the profile's open matches with how many jobs each has under the other filters, most first. */
+export function listingCountries(profileId: string, filters: Filters = {}) {
   getProfile(profileId);
   return orm().select({ code: listings.country, count: sql<number>`count(*)` }).from(matches).innerJoin(listings, eq(listings.id, matches.listingId))
-    .where(and(eq(matches.profileId, profileId), isNull(listings.closedAt), sql`${listings.country} is not null`, visibleCondition(profileId, listings.id, listings.company)))
+    .where(and(...filterConditions(profileId, { ...filters, country: undefined }), sql`${listings.country} is not null`))
     .groupBy(listings.country).orderBy(desc(sql`count(*)`)).all()
     .map(row => ({ code: row.code!, name: countryOptions.find(option => option.code === row.code)?.name ?? row.code!, count: row.count }));
 }

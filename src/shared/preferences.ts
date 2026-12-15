@@ -10,5 +10,7 @@ export function defaultPreferences(timeZone: string) {
     followUpDays: 14,
     weeklyGoal: null,
     notifyClosed: true,
+    // Student profiles rarely hold most of a posting's skills, so strong matches often land in the 60s.
+    alertMinScore: 60,
   });
 }

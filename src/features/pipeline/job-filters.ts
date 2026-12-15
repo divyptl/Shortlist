@@ -67,14 +67,14 @@ export function plainReason(reason: string): string | null {
   const label: Record<string, string> = {
     role: "Role", "opportunity type": "Job type", keywords: "Keywords", "location or remote": "Location", experience: "Experience level",
     company: "Company", pay: "Pay", country: "Country", season: "Season", "resume skills": "Skills",
-    graduation: "Graduation year", degree: "Degree", "years of experience": "Experience required",
+    graduation: "Graduation year", degree: "Degree", "years of experience": "Experience required", "work authorization": "Work permit",
   };
   const title = label[name] ?? name;
   if (name === "country" && rest.endsWith(" matched")) return `✓ Country — ${rest.slice(0, -8)}`;
   if (rest.startsWith("matched")) return `✓ ${title}${rest.length > 7 ? " — " + rest.slice(8) : " matches"}`;
   if (rest.startsWith("no match")) return `✗ ${title} doesn’t match`;
   if (rest.includes("unknown") || rest.includes("not stated")) return `? ${title} not stated in the posting`;
-  return `${title}: ${rest.replace("; score capped at 49", "")}`;
+  return `${title}: ${rest.replace(/; score capped at (?:49|45)$/, "")}`;
 }
 
 /** What the Jobs page remembers per profile about visits, for the "new since your last visit" markers. */

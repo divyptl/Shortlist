@@ -7,3 +7,6 @@ coverage/
 test-results/
 playwright-report/
 *.tsbuildinfo
+next-env.d.ts
+# Written by `next dev` on every machine
+AGENTS.md

@@ -65,10 +65,10 @@ export const sourceSync = endpoint((_, { id }) => syncSource(Id.parse(id)));
 export const listingsGet = endpoint((_, __, query) => {
   const profileId = Id.parse(query.get("profileId"));
   if (query.has("url")) return data(lookupListing(profileId, WebUrl.parse(query.get("url"))));
-  if (query.get("facet") === "countries") return data(listingCountries(profileId));
   const limit = z.coerce.number().int().min(1).max(200).parse(query.get("limit") ?? 50);
   const filters = ListingFilters.parse(Object.fromEntries(["q", "type", "season", "remote", "country", "postedWithinDays", "minScore", "skills", "hideTracked", "firstSeenAfter"]
     .flatMap(key => query.get(key) ? [[key, query.get(key)]] : [])));
+  if (query.get("facet") === "countries") return data(listingCountries(profileId, filters));
   return Response.json(listMatches(profileId, query.get("cursor"), limit, { ...filters, fullyMeetsRequirements: query.get("fullyMeetsRequirements") === "true" }));
 });
 export const listingsPost = endpoint(async req => data(createListing(await parse(ListingInput, req)), 201));

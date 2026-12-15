@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { Country, ListingInput, Profile } from "../contracts/types";
 import { defaultPreferences } from "./preferences";
 import { timezoneCountry } from "./timezone-country";
-import { countryCodes, countryOptions, locationCountry, structuredCountry } from "./countries";
+import { countryCodes, countryOptions, locationCountries, locationCountry, structuredCountry } from "./countries";
 import { scoreListing } from "../sources";
 
 it("validates assigned country codes and recognizes geographic time zone aliases", () => {
@@ -17,8 +17,16 @@ it("derives one country from explicit locations and preserves ambiguity", () => 
   expect(structuredCountry("in")).toBe("IN");
   expect(locationCountry("Bengaluru, India")).toBe("IN");
   expect(locationCountry("Remote - United States")).toBe("US");
-  expect(locationCountry("San Francisco, CA")).toBeNull();
+  expect(locationCountry("San Francisco, CA")).toBe("US");
   expect(locationCountry("Canada or United States")).toBeNull();
+});
+
+it("places states, provinces, cities and country codes", () => {
+  const places: Array<[string, string[]]> = [["San Mateo, CA United States", ["US"]], ["New York, NY; Seattle, WA", ["US"]], ["Toronto, ON, CA", ["CA"]],
+    ["Zurich, CH", ["CH"]], ["Dublin, IE", ["IE"]], ["London, Ontario", ["CA"]], ["Paris, TX", ["US"]], ["Atlanta, Georgia", ["US"]], ["Tbilisi, Georgia", ["GE"]],
+    ["Georgia, United States", ["US"]], ["Pune, IN", ["IN"]], ["Berlin, DE", ["DE"]], ["Hybrid in Bangalore", ["IN"]], ["Bosnia and Herzegovina", ["BA"]],
+    ["Aarhus, Denmark; Amsterdam, Netherlands", ["DK", "NL"]], ["Gary, IN", []], ["In-Office", []], ["Remote", []]];
+  for (const [location, codes] of places) expect(locationCountries(location), location).toEqual(codes);
 });
 
 it("uses the existing location weight with half credit, conflict cap and remote allowance", () => {

@@ -56,15 +56,75 @@ export function structuredCountry(value: unknown): string | null {
   return countryCodes.includes(code) ? code : byName.get(normalize(value)) ?? null;
 }
 
-export function locationCountry(location: string | null): string | null {
-  if (!location) return null;
-  const tokens = location.split(/\s*(?:[,;|/()]|\s+[-–—]\s+|\s+or\s+)\s*/i);
-  const matches = new Set<string>();
-  for (const token of tokens) {
-    const name = normalize(token).replace(/^remote\s+(?:in\s+)?/, "");
-    // Free-text two-letter abbreviations may also be state or province names.
-    const code = byName.get(name) ?? (["us", "gb"].includes(name) ? name.toUpperCase() : null);
-    if (code) matches.add(code);
+const names = (code: string, list: string) => list.split("|").map(name => [name, code] as const);
+/** US states and Canadian provinces by name. "Georgia" is left to the rules below, since it is also a country. */
+const regions = new Map<string, string>([
+  ...names("US", "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|washington dc|west virginia|wisconsin|wyoming|district of columbia"),
+  ...names("CA", "ontario|quebec|british columbia|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland and labrador|prince edward island"),
+  ...names("IN", "karnataka|maharashtra|telangana|tamil nadu|haryana|uttar pradesh|delhi|delhi ncr|west bengal|gujarat|kerala|rajasthan|andhra pradesh|madhya pradesh|odisha|punjab"),
+  ...names("GB", "england|scotland|wales|northern ireland"),
+]);
+const provinceCodes = new Set("on qc bc ab mb ns nb".split(" "));
+const stateCodes = new Set("al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy dc".split(" "));
+/** State codes that postings also use for the country (Berlin, DE; Pune, IN; Haifa, IL), so a city must settle them. */
+const unclearCodes = new Set(["de", "in", "il"]);
+/** Large hiring cities. Names shared by big cities of several countries (Cambridge, Birmingham, Hyderabad in Pakistan) need a region or lean to the hiring one. */
+const cities = new Map<string, string>([
+  ...names("US", "new york city|nyc|san francisco|sf|bay area|san francisco bay area|seattle|los angeles|sunnyvale|mountain view|menlo park|palo alto|san mateo|san jose|santa clara|foster city|cupertino|redwood city|south san francisco|oakland|berkeley|san diego|irvine|santa monica|austin|dallas|houston|boston|chicago|denver|boulder|atlanta|miami|philadelphia|pittsburgh|portland|phoenix|salt lake city|minneapolis|detroit|ann arbor|raleigh|durham|charlotte|nashville|brooklyn|manhattan|bellevue|redmond|kirkland|wilmington|indianapolis"),
+  ...names("CA", "toronto|vancouver|montreal|ottawa|calgary|edmonton|mississauga"),
+  ...names("IN", "bengaluru|bangalore|hyderabad|mumbai|pune|chennai|gurgaon|gurugram|noida|new delhi|kolkata|ahmedabad|jaipur|kochi|coimbatore|thiruvananthapuram"),
+  ...names("GB", "london|manchester|edinburgh|glasgow|bristol|belfast|leeds"), ...names("IE", "dublin|cork|galway"),
+  ...names("DE", "berlin|munich|munchen|hamburg|frankfurt|cologne|stuttgart|dusseldorf|leipzig"), ...names("FR", "paris|lyon|toulouse"), ...names("NL", "amsterdam|rotterdam|eindhoven|utrecht|the hague"),
+  ...names("CH", "zurich|geneva|lausanne|basel"), ...names("ES", "madrid|barcelona|valencia"), ...names("IT", "milan|rome|turin"), ...names("PL", "warsaw|krakow|wroclaw|gdansk"),
+  ...names("SE", "stockholm|gothenburg|malmo"), ...names("DK", "copenhagen|aarhus"), ...names("NO", "oslo"), ...names("FI", "helsinki"), ...names("IS", "reykjavik"), ...names("PT", "lisbon|porto"), ...names("AT", "vienna"),
+  ...names("BE", "brussels"), ...names("CZ", "prague"), ...names("HU", "budapest"), ...names("RO", "bucharest"), ...names("BG", "sofia"), ...names("RS", "belgrade"), ...names("GR", "athens"), ...names("GE", "tbilisi|batumi"),
+  ...names("IL", "tel aviv|haifa|jerusalem|herzliya"), ...names("TR", "istanbul|ankara"), ...names("AE", "dubai|abu dhabi"), ...names("SA", "riyadh"), ...names("MA", "casablanca"), ...names("EG", "cairo"), ...names("KE", "nairobi"),
+  ...names("JP", "tokyo|osaka"), ...names("KR", "seoul"), ...names("CN", "beijing|shanghai|shenzhen|guangzhou|hangzhou"), ...names("TW", "taipei|hsinchu"), ...names("TH", "bangkok"), ...names("VN", "hanoi|ho chi minh city"),
+  ...names("ID", "jakarta"), ...names("PH", "manila"), ...names("MY", "kuala lumpur|penang"), ...names("AU", "sydney|melbourne|brisbane|perth"), ...names("NZ", "auckland|wellington"),
+  ...names("BR", "sao paulo|rio de janeiro"), ...names("AR", "buenos aires"), ...names("CO", "bogota|medellin"), ...names("MX", "mexico city|guadalajara|monterrey"), ...names("CL", "santiago"),
+]);
+
+/**
+ * Every country a free-text location names, through its country, state, province or a well-known city: "San Mateo, CA
+ * United States" and "New York, NY; Seattle, WA" are one country, "London; Dublin" are two. A region outranks the city
+ * before it, so "London, Ontario" is in Canada. Anything it can't place is left out.
+ */
+export function locationCountries(location: string | null): string[] {
+  if (!location) return [];
+  const found: Array<{ code: string; city: boolean }> = [];
+  const last = () => found.at(-1);
+  // "Georgia, United States" is the state, so the country read from its name gives way too.
+  const region = (code: string) => { if (last()?.city || code === "US" && last()?.code === "GE") found.pop(); found.push({ code, city: false }); };
+  // Country names holding "and" are stored with "&" ("Bosnia and Herzegovina"), which keeps them whole below.
+  const text = location.replace(/\b(Bosnia|Trinidad|Antigua) and /gi, "$1 & ");
+  for (const place of text.split(/\s*(?:[;|•·/()]|\s+or\s+|\s+and\s+)\s*/i)) {
+    const start = found.length;
+    const tokens = place.split(/\s*(?:,|\s+[-–—]\s+)\s*/).filter(Boolean);
+    tokens.forEach((token, index) => {
+      let name = normalize(token).replace(/^(?:remote|hybrid|on-?site|in-office)(?:\s+(?:in|from|-))?\s+/, "").replace(/\s+(?:based|area|metro|office|hq)$/, "").replace(/\s+/g, " ");
+      const trailing = /^(.+?)\s+(united states|usa|us|canada|india|united kingdom|uk)$/.exec(name);
+      const country = byName.get(name) ?? (["us", "gb"].includes(name) ? name.toUpperCase() : null);
+      const inPlace = found.length > start;
+      if (name === "georgia" && index > 0 && last()?.code !== "GE") return region("US");
+      if (country) return region(country);
+      if (trailing) { region(structuredCountry(trailing[2])!); return; }
+      name = name.replace(/\s+\d{4,6}$/, "");
+      if (regions.has(name)) return region(regions.get(name)!);
+      if (cities.has(name)) { found.push({ code: cities.get(name)!, city: true }); return; }
+      // Codes count only after another part, written in capitals: "Newark, CA", "Longueuil, QC", "Zug, CH".
+      if (!index || !/^[A-Z]{2}$/.test(token.trim())) return;
+      const iso = countryCodes.includes(token.trim()) ? token.trim() : null;
+      if (inPlace && iso && last()?.code === iso) return region(iso);
+      if (provinceCodes.has(name)) return region("CA");
+      if (stateCodes.has(name)) { if (!unclearCodes.has(name) || last()?.city && last()!.code === "US" && inPlace) region("US"); return; }
+      if (iso) region(iso);
+    });
   }
-  return matches.size === 1 ? [...matches][0]! : null;
+  return [...new Set(found.map(({ code }) => code))];
+}
+
+/** The one country a free-text location is in, or null when it names none or several. */
+export function locationCountry(location: string | null): string | null {
+  const found = locationCountries(location);
+  return found.length === 1 ? found[0]! : null;
 }
