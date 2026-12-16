@@ -35,8 +35,10 @@ npm run setup
 Docker way (Docker Desktop must be running):
 
 ```sh
-docker compose up --build -d
+docker compose up -d
 ```
+
+This downloads the ready-made image, so nothing is built on your computer.
 
 Node way:
 
@@ -55,7 +57,7 @@ Go to [http://127.0.0.1:3000](http://127.0.0.1:3000). Choose your opportunity ty
 | --- | --- | --- |
 | Stop | `docker compose down` | Press Ctrl+C in the terminal |
 | Start again | `docker compose up -d` | `npm run dev` |
-| Update | `git pull --ff-only`, then `docker compose up --build -d` | Stop, `git pull --ff-only`, `npm ci`, then `npm run dev` |
+| Update | `git pull --ff-only`, `docker compose pull`, then `docker compose up -d` | Stop, `git pull --ff-only`, `npm ci`, then `npm run dev` |
 | Apply `.env` edits | `docker compose up -d --force-recreate` | Stop, then `npm run dev` |
 
 Compose reads `.env` only when it creates the container, so a plain `docker compose up -d` keeps the old values. Use `--force-recreate` after every `.env` edit.
@@ -91,6 +93,11 @@ To restore, open **Settings → Import data**, choose the JSON backup, preview i
 See the [20-minute walkthrough](docs/MANUAL-TEST.md) to check a new installation.
 
 ## Docker details
+
+The image is `ghcr.io/divyptl/shortlist:latest`, for Intel/AMD and ARM computers (including Apple Silicon). It is published from `main` after all checks pass. Each release also has a `sha-` tag if you want to stay on a fixed version.
+
+- **Without cloning:** save [compose.yaml](https://raw.githubusercontent.com/divyptl/Shortlist/main/compose.yaml) in an empty folder named `shortlist` and run `docker compose up -d` there. Add a `.env` file beside it only if you need settings. To update, run `docker compose pull`, then `docker compose up -d`.
+- **With your own code changes:** run `docker compose up --build -d` in the cloned folder to build the image yourself.
 
 Compose needs Docker Compose 2.24 or later. It binds port 3000 on loopback only, so other devices on your network cannot open it. For fictional sample applications, run `docker compose exec shortlist npm run seed` and reload.
 

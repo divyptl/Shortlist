@@ -41,3 +41,11 @@ jobs:
         run: docker compose logs
       - if: always()
         run: docker compose down -v
+  publish:
+    needs: [verify, compose]
+    if: github.repository == 'divyptl/Shortlist' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    concurrency: publish-image
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml

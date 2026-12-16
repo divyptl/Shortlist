@@ -1,5 +1,6 @@
 services:
   shortlist:
+    image: ghcr.io/divyptl/shortlist:latest
     build: .
     ports:
       - "127.0.0.1:${SHORTLIST_PORT:-3000}:3000"

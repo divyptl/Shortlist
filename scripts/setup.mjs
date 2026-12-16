@@ -29,7 +29,7 @@ export function setup(root, log = console.log) {
   }
   log("");
   log("Next step: start Shortlist.");
-  log("  With Docker:  docker compose up --build -d");
+  log("  With Docker:  docker compose up -d");
   log("  With Node:    npm ci, then npm run dev");
   log("Then open http://127.0.0.1:3000");
   log("To send email, fill in the mail settings in .env (see \"Set up Gmail\" in README.md) and restart.");

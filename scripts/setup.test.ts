@@ -18,7 +18,7 @@ it("creates .env from the template once and never overwrites it", () => {
   writeFileSync(join(dir, ".env.example"), "MAIL_FROM=\n");
   expect(setup(dir, line => lines.push(line))).toBe("created");
   expect(readFileSync(join(dir, ".env"), "utf8")).toBe("MAIL_FROM=\n");
-  expect(lines.join("\n")).toContain("docker compose up --build -d");
+  expect(lines.join("\n")).toContain("docker compose up -d");
   writeFileSync(join(dir, ".env"), "MAIL_FROM=kept@example.com\n");
   expect(setup(dir, () => undefined)).toBe("kept");
   expect(readFileSync(join(dir, ".env"), "utf8")).toBe("MAIL_FROM=kept@example.com\n");
